@@ -59,3 +59,7 @@ action. Fixes worse than 100 m are shown but not used or recorded; no fix for 30
 off the route records the position and fetches a new route, at most every 20 s. Arrival stays a human confirmation.
 The `simulated` and `manual` location sources remain for seed data and tests.
 
+**Self-hosted routing (user request, 2026-12-28).** An OSRM container serves a Gujarat cut of Geofabrik's western
+India extract; the public router is no longer used. OSRM snaps any point to its nearest road, so an answer that moved
+a point more than 1 km is rejected and treated as unavailable.
+

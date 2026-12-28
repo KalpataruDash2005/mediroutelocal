@@ -54,7 +54,8 @@ AGENT_PROTOCOL, TASK_BOARD. Your page designs are in `docs/design/`.
 ## Known limitations
 - Road routes come from your own OSRM router (`ROUTING_URL`, the `routing` service in Docker Compose). Build its
   Gujarat map once with `powershell -ExecutionPolicy Bypass -File scripts\prepare-routing.ps1`; until then the
-  app shows labelled straight-line estimates. No live traffic.
+  app shows labelled straight-line estimates. No live traffic. The data takes about 1.3 GB of disk and covers a
+  rectangle around Gujarat; a point more than 1 km from a mapped road also gets a straight line.
 - Hospital ranking, the confirmation-time ETA and the driver route use the same OSRM server. If it cannot measure
   every candidate, the whole ranking falls back to straight-line estimates (x 1.3 at 40 km/h) and says so. 
 - Map tiles come from the public OpenStreetMap server, whose usage policy does not allow heavy production use.

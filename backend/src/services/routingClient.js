@@ -7,8 +7,14 @@ const TIMEOUT_MS = 6000;
 const STRAIGHT = { roadFactor: 1.3, speedKmh: 40 };
 
 const lonLat = z.tuple([z.number(), z.number()]);
+
+// The server moves each point to its nearest road, however far: outside the map it would answer for a
+// different place. `distance` is how far a point was moved, in metres.
+const MAX_SNAP_M = 1000;
+const nearRoad = z.array(z.object({ distance: z.number().max(MAX_SNAP_M, 'point is outside the road map') }));
 const responseSchema = z.object({
   code: z.literal('Ok'),
+  waypoints: nearRoad,
   routes: z
     .array(
       z.object({
@@ -80,6 +86,8 @@ export function straightLine(from, to) {
 const TABLE_BATCH = 99;
 const tableSchema = z.object({
   code: z.literal('Ok'),
+  sources: nearRoad,
+  destinations: nearRoad,
   durations: z.tuple([z.array(z.number().nonnegative())]),
   distances: z.tuple([z.array(z.number().nonnegative())]),
 });

@@ -24,10 +24,9 @@
 No critical or high findings. The rewritten frontend did not get a separate independent security review.
 
 ## Outside services
-The backend sends pickup or ambulance coordinates and hospital coordinates (no names, identifiers or clinical data)
-to `ROUTING_URL`, and browsers
-load map tiles from OpenStreetMap. Choose a contracted or self-hosted provider before real use; `ROUTING_URL=off`
-stops the routing calls.
+Routing runs locally (the `routing` container), so route coordinates are not sent to an outside router. Browsers
+still load map tiles from OpenStreetMap, and the requested tiles show roughly which area a device is viewing,
+including a driver's area while GPS follows them. Host the tiles too before real use.
 
 ## Location data
 The driver starts and stops GPS tracking; the browser also asks permission (`Permissions-Policy: geolocation=(self)`).

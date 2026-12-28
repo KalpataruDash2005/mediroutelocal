@@ -6,8 +6,10 @@ import { fetchRoadFigures, fetchRoute, parseRoute } from '../../src/services/rou
 
 const from = { latitude: 12.97, longitude: 77.59 };
 const to = { latitude: 12.98, longitude: 77.6 };
+const near = [{ distance: 12 }, { distance: 4 }];
 const answer = {
   code: 'Ok',
+  waypoints: near,
   routes: [
     {
       distance: 2000,
@@ -49,12 +51,36 @@ describe('road routing', () => {
   it('reads road figures for every destination, or none of them', async () => {
     const answering = (body) => async () => ({ ok: true, json: async () => body });
     const options = (body) => ({ fetcher: answering(body), baseUrl: 'http://routing.test' });
-    const full = { code: 'Ok', durations: [[60.4, 120]], distances: [[500.6, 900]] };
+    const full = {
+      code: 'Ok',
+      sources: near,
+      destinations: near,
+      durations: [[60.4, 120]],
+      distances: [[500.6, 900]],
+    };
     assert.deepEqual(await fetchRoadFigures(from, [to, from], options(full)), [
       { distanceMeters: 501, durationSeconds: 60 },
       { distanceMeters: 900, durationSeconds: 120 },
     ]);
-    const unreachable = { code: 'Ok', durations: [[60, null]], distances: [[500, null]] };
+    const unreachable = {
+      code: 'Ok',
+      sources: near,
+      destinations: near,
+      durations: [[60, null]],
+      distances: [[500, null]],
+    };
     assert.equal(await fetchRoadFigures(from, [to, from], options(unreachable)), null);
+  });
+
+  it('refuses an answer for a point moved far to reach the map', async () => {
+    const far = [{ distance: 12 }, { distance: 250_000 }];
+    const answering = (body) => ({
+      fetcher: async () => ({ ok: true, json: async () => body }),
+      baseUrl: 'http://routing.test',
+    });
+    const route = await fetchRoute(from, to, answering({ ...answer, waypoints: far }));
+    assert.equal(route.source, 'straight_line');
+    const table = { code: 'Ok', sources: near, destinations: far, durations: [[1, 2]], distances: [[1, 2]] };
+    assert.equal(await fetchRoadFigures(from, [to, from], answering(table)), null);
   });
 });
