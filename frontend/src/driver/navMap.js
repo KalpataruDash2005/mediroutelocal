@@ -20,6 +20,7 @@ export function createNavMap(container) {
   const ahead = L.polyline([], AHEAD).addTo(map);
 
   const arrow = h('span', { class: 'drv-arrow' });
+  const spread = L.circle(HOME, { radius: 0, weight: 1, color: '#0f8b8d', fillOpacity: 0.12 });
   const unit = L.marker(HOME, {
     icon: icon(arrow, 34),
     zIndexOffset: 500,
@@ -52,6 +53,14 @@ export function createNavMap(container) {
         };
   }
 
+  /** Centres the ambulance in the part of the map the cards leave open. */
+  function centreOn({ latitude, longitude }, zoom) {
+    const { paddingTopLeft: from, paddingBottomRight: to } = clearOfCards();
+    const offset = L.point((from[0] - to[0]) / 2, (from[1] - to[1]) / 2);
+    const centre = map.unproject(map.project([latitude, longitude], zoom).subtract(offset), zoom);
+    map.setView(centre, zoom, { animate: false });
+  }
+
   let follow = true;
   let framed = '';
   let position = null;
@@ -63,11 +72,13 @@ export function createNavMap(container) {
   };
 
   return {
-    /** scene: { key, path, position, driving, pickup, hospital } */
+    /** scene: { key, path, position, accuracy, driving, straight, pickup, hospital } */
     show(scene) {
       const { path, key, driving } = scene;
       position = scene.position;
       place(unit, position);
+      place(spread, scene.accuracy ? position : null);
+      if (scene.accuracy) spread.setRadius(scene.accuracy);
       place(pickup, scene.pickup);
       place(hospital, scene.hospital);
       pickupName.textContent = scene.pickup?.label ?? '';
@@ -95,14 +106,14 @@ export function createNavMap(container) {
           map.setView(latLng(position), FOLLOW_ZOOM - 1, { animate: false });
         }
       } else if (driving && follow && position) {
-        map.setView(latLng(position), Math.max(map.getZoom(), FOLLOW_ZOOM), { animate: false });
+        centreOn(position, Math.max(map.getZoom(), FOLLOW_ZOOM));
       }
     },
     zoomIn: () => map.zoomIn(),
     zoomOut: () => map.zoomOut(),
     recentre() {
       follow = true;
-      if (position) map.setView([position.latitude, position.longitude], FOLLOW_ZOOM);
+      if (position) centreOn(position, FOLLOW_ZOOM);
     }
   };
 }

@@ -5,6 +5,7 @@ import { destinationStands } from '../utils/incident.js';
 import { can } from '../utils/roles.js';
 import { formatMeters, nextManeuver, pointAt } from './navigation.js';
 import { formatEta } from '../utils/format.js';
+import { isStale, usable } from './gps.js';
 
 const byId = (id) => document.getElementById(id);
 const text = (id, value) => {
@@ -17,34 +18,58 @@ const pickupOf = (incident) => ({
 });
 
 export function renderScene(map, state) {
-  const { incident, trip } = state;
-  if (!incident) return map.show({ key: 'none', path: null, position: null });
-  const pickup = pickupOf(incident);
+  const { incident, trip, gps } = state;
+  const { fix } = gps;
+  const pickup = incident && pickupOf(incident);
   const facility = trip ? incident.destinationFacility : null;
   const name =
     facility && (destinationStands(incident) ? facility.name : `NOT CONFIRMED: ${facility.name}`);
+
+  // The device position when GPS is on; otherwise the route start or the last recorded position.
+  let position = null;
+  if (fix) {
+    const onRoute = trip?.path && !trip.offRoute;
+    const heading = fix.heading ?? (onRoute ? pointAt(trip.path, trip.progress).heading : 0);
+    position = { ...fix, heading, next: trip?.next ?? 1 };
+  } else if (trip?.path) {
+    position = pointAt(trip.path, 0);
+  } else if (incident) {
+    position = incident.ambulanceLocation ?? pickup;
+  }
+
   map.show({
-    key: trip?.key ?? incident.id,
+    key: trip?.key ?? incident?.id ?? 'none',
     path: trip?.path ?? null,
-    position: trip?.path
-      ? pointAt(trip.path, trip.progress)
-      : (incident.ambulanceLocation ?? pickup),
-    driving: Boolean(trip?.timer),
+    position,
+    accuracy: fix?.accuracy ?? null,
+    driving: Boolean(fix),
     straight: trip?.route?.source === 'straight_line',
-    pickup: { ...pickup, label: 'Pickup' },
+    pickup: incident ? { ...pickup, label: 'Pickup' } : null,
     hospital: facility
       ? { latitude: facility.latitude, longitude: facility.longitude, label: name }
       : null
   });
 }
 
-function navState({ incident, trip }) {
-  if (!incident) return 'Standing By';
-  if (incident.status === 'arrived') return 'Arrived';
+function gpsLabel({ watching, fix, error }) {
+  if (!watching) return 'GPS off';
+  if (!fix) return error ? 'GPS unavailable' : 'Finding GPS';
+  if (isStale(fix)) return 'GPS stale';
+  return `GPS ±${Math.round(fix.accuracy)} m`;
+}
+
+function navState({ incident, trip, gps }) {
+  if (incident?.status === 'arrived') return 'Arrived';
   if (trip && !destinationStands(incident)) return 'Check Destination';
-  if (!trip) return 'Awaiting Destination';
-  if (trip.timer) return 'Navigation Active';
-  return trip.started ? 'Navigation Paused' : 'Ready';
+  if (gps.watching) {
+    if (!gps.fix) return 'Waiting for GPS';
+    if (isStale(gps.fix)) return 'GPS Lost';
+    if (!usable(gps.fix)) return 'GPS Too Weak';
+    if (trip?.offRoute) return 'Off Route';
+    if (trip) return 'Navigation Active';
+  }
+  if (!incident) return 'Standing By';
+  return trip ? 'Ready' : 'Awaiting Destination';
 }
 
 function renderInstruction(state) {
@@ -64,7 +89,11 @@ function renderInstruction(state) {
     text('nav-distance', '—');
     text('nav-eta', '—');
     text('arrival-in', '—');
-    text('nav-speed', '—');
+    const { fix } = state.gps;
+    text(
+      'nav-speed',
+      fix?.speed != null && !isStale(fix) ? `${Math.round(fix.speed * 3.6)} km/h` : '—'
+    );
     return;
   }
   const { route, progress } = trip;
@@ -79,21 +108,31 @@ function renderInstruction(state) {
   );
   text('destination-name', incident.destinationFacility.name);
 
+  const { fix } = state.gps;
   const left = 1 - progress;
   // Rounded the same way as the paramedic's figures.
   const eta = arrived ? 'Arrived' : formatEta(Math.round(route.durationMinutes * left * 10) / 10);
-  const speed = route.durationMinutes ? (route.distanceKm / route.durationMinutes) * 60 : 0;
   text('nav-distance', arrived ? '0 km' : `${(route.distanceKm * left).toFixed(1)} km`);
   text('nav-eta', eta);
   text('arrival-in', eta);
-  text('nav-speed', `${trip.timer ? Math.round(speed) : 0} km/h`);
+  const moving = fix && !isStale(fix) && fix.speed !== null;
+  text('nav-speed', moving ? `${Math.round(fix.speed * 3.6)} km/h` : '—');
 }
 
-function renderAlerts({ incident, trip }) {
+function gpsWarning({ gps, trip }) {
+  if (!gps.watching || !gps.fix) return null;
+  if (isStale(gps.fix)) return 'NO NEW GPS POSITION. The map shows the last one received.';
+  if (!usable(gps.fix)) return 'GPS is too inaccurate to navigate by or record.';
+  return trip?.offRoute ? 'Off the route. Recalculating.' : null;
+}
+
+function renderAlerts({ incident, trip, gps }) {
   const messages = (incident?.alerts ?? []).map((alert) => alert.message);
   if (trip && !destinationStands(incident)) {
     messages.unshift('DESTINATION NOT CONFIRMED. Contact control before continuing.');
   }
+  const warning = gpsWarning({ gps, trip });
+  if (warning) messages.push(warning);
   const banner = byId('alert-banner');
   const content = messages.join(' ');
   banner.classList.toggle('hidden', !content);
@@ -112,7 +151,9 @@ function renderAlerts({ incident, trip }) {
     'route-mode',
     source === 'straight_line'
       ? 'Road routing unavailable · do not follow the drawn line'
-      : 'Real map and roads · ambulance position and movement are simulated'
+      : gps.watching
+        ? 'Real map and roads · position from this device'
+        : 'GPS is off · the map does not show where you are now'
   );
 }
 
@@ -127,15 +168,15 @@ function renderNotes({ incident, trip }) {
   note.textContent = notes.join(' · ');
 }
 
-function renderButtons({ incident, trip, user, online }) {
+function renderButtons({ incident, user, online, gps }) {
   const report = can(user, 'incident:progress') && online && Boolean(incident);
   const enRoute = incident?.status === 'destination_confirmed';
-  byId('btn-nav-toggle').disabled = !(trip?.path && enRoute && online);
+  byId('btn-nav-toggle').disabled = !(user.ambulanceId && can(user, 'ambulance:location'));
   byId('btn-arrive').disabled = !(report && enRoute);
   byId('btn-obstruction').disabled = !report;
   byId('btn-contact').disabled = !report;
-  setIcon(byId('nav-toggle-icon'), trip?.timer ? 'pause' : 'play');
-  text('nav-toggle-label', trip?.timer ? 'Pause' : trip?.started ? 'Resume' : 'Start');
+  setIcon(byId('nav-toggle-icon'), gps.watching ? 'pause' : 'play');
+  text('nav-toggle-label', gps.watching ? 'Stop GPS' : 'Start GPS');
   text('arrive-label', incident?.status === 'arrived' ? 'Arrival Confirmed' : 'Confirm Arrival');
 }
 
@@ -156,5 +197,6 @@ export function renderPanel(state) {
   renderAlerts(state);
   renderNotes(state);
   renderButtons(state);
+  text('gps-state', gpsLabel(state.gps));
   renderConnection(state);
 }

@@ -169,3 +169,5 @@ Starts at the pickup, or the ambulance position recorded since the destination w
 Optimizer `POST /v1/medical/evaluate` (internal) optionally takes `roadSource: { name, description }` with
 `road: { distanceMeters, durationSeconds }` on every candidate; supplying only some is rejected. The response's
 `routeProvider.type` is then `road`, otherwise `simulated`.
+
+`POST /v1/ambulances/:id/locations` accepts `source` `gps` (driver device), `manual` or `simulated`.

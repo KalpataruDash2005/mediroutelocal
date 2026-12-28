@@ -15,5 +15,5 @@ export const update = {
 
 export const location = {
   params: idParams,
-  body: z.strictObject({ latitude, longitude, source: z.enum(['manual', 'simulated']) }),
+  body: z.strictObject({ latitude, longitude, source: z.enum(['manual', 'simulated', 'gps']) }),
 };

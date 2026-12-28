@@ -9,12 +9,11 @@ import { can } from '../utils/roles.js';
 import { createActions } from './actions.js';
 import { createNavMap } from './navMap.js';
 import { renderPanel, renderScene } from './view.js';
-import { measure, pointAt } from './navigation.js';
+import { measure, snap } from './navigation.js';
+import { shouldRecord, unavailableReason, usable, watchPosition } from './gps.js';
 
-const TICK_MS = 250;
-const STEP = 1 / 360; // about ninety seconds of simulated driving
-const LOCATION_POST_MS = 5000;
-const ARRIVAL_PROGRESS = 0.99;
+const OFF_ROUTE_KM = 0.06;
+const REROUTE_MS = 20_000;
 
 const byId = (id) => document.getElementById(id);
 
@@ -25,6 +24,7 @@ const state = {
   selectedId: null,
   incident: null,
   trip: null,
+  gps: { watching: false, fix: null, error: null, recorded: null },
   online: navigator.onLine,
   syncedAt: null
 };
@@ -50,27 +50,38 @@ const destinationOf = (incident) =>
     ? incident.destinationFacility
     : null;
 
-/** A trip is the simulated drive along the road route for one mission and destination. */
+/** A trip is the road route for one mission and destination, and how far along it the GPS is. */
 const newTrip = (key) => ({
   key,
   route: null,
   path: null,
   progress: 0,
-  started: false,
-  timer: null,
-  postedAt: 0
+  next: 1,
+  offRoute: false,
+  reroutedAt: 0
 });
+
+/** Places the latest usable GPS fix on the route. */
+function followRoute() {
+  const { trip, gps } = state;
+  if (!trip?.path || !usable(gps.fix)) return;
+  const { offKm, progress, next } = snap(trip.path, gps.fix);
+  trip.offRoute = offKm > Math.max(OFF_ROUTE_KM, gps.fix.accuracy / 1000);
+  // Off the route, progress along it means nothing: keep the last value until the new route.
+  if (!trip.offRoute) Object.assign(trip, { progress, next });
+}
 
 async function loadRoute(trip, incidentId) {
   try {
     const route = await get(paths.route(incidentId));
     if (state.trip !== trip) return;
-    Object.assign(trip, { route, path: measure(route.geometry) });
-    if (state.incident.status === 'arrived') trip.progress = 1;
+    Object.assign(trip, { route, path: measure(route.geometry), progress: 0, next: 1 });
+    trip.offRoute = false;
+    followRoute();
     render();
   } catch (error) {
     if (state.trip !== trip) return;
-    state.trip = null; // the next poll tries again
+    if (!trip.path) state.trip = null; // the next poll tries again
     feedback(`Route not loaded: ${error.message}`);
   }
 }
@@ -80,41 +91,64 @@ function render() {
   renderScene(map, state);
 }
 
-function pause() {
-  if (!state.trip?.timer) return;
-  clearInterval(state.trip.timer);
-  state.trip.timer = null;
-  render();
-}
-
-function postLocation() {
-  const { user, trip } = state;
-  if (!user.ambulanceId || !can(user, 'ambulance:location')) return;
-  const { latitude, longitude } = pointAt(trip.path, trip.progress);
-  post(paths.ambulanceLocations(user.ambulanceId), {
-    latitude,
-    longitude,
-    source: 'simulated'
-  }).catch((error) => feedback(`Simulated location not saved: ${error.message}`));
-}
-
-function tick() {
-  const { trip } = state;
-  trip.progress = Math.min(ARRIVAL_PROGRESS, trip.progress + STEP);
-  if (Date.now() - trip.postedAt >= LOCATION_POST_MS) {
-    trip.postedAt = Date.now();
-    postLocation();
+/** Sends the position to the server; resolves false when there was nothing to send or it failed. */
+async function record(fix) {
+  const { user } = state;
+  if (!state.online || !user.ambulanceId || !can(user, 'ambulance:location')) return false;
+  state.gps.recorded = fix;
+  try {
+    const { latitude, longitude } = fix;
+    await post(paths.ambulanceLocations(user.ambulanceId), { latitude, longitude, source: 'gps' });
+    return true;
+  } catch (error) {
+    feedback(`GPS position not saved: ${error.message}`);
+    return false;
   }
-  if (trip.progress >= ARRIVAL_PROGRESS) pause();
+}
+
+/** The server routes from the last recorded position, so it is recorded first. */
+async function reroute() {
+  const { trip, gps, incident } = state;
+  trip.reroutedAt = Date.now();
+  if (await record(gps.fix)) await loadRoute(trip, incident.id);
+}
+
+function onFix(fix) {
+  if (!state.gps.watching) return;
+  Object.assign(state.gps, { fix, error: null });
+  followRoute();
+  const { trip, incident } = state;
+  const rerouting =
+    trip?.offRoute &&
+    state.online &&
+    incident.status === 'destination_confirmed' &&
+    Date.now() - trip.reroutedAt >= REROUTE_MS;
+  if (rerouting) reroute();
+  else if (shouldRecord(fix, state.gps.recorded)) record(fix);
   render();
 }
 
-function toggleNavigation() {
-  const { trip } = state;
-  if (!trip?.path) return;
-  if (trip.timer) return pause();
-  trip.started = true;
-  trip.timer = setInterval(tick, TICK_MS);
+let stopWatching = () => {};
+
+function stopGps() {
+  stopWatching();
+  Object.assign(state.gps, { watching: false, fix: null, recorded: null });
+  render();
+}
+
+function onGpsError({ denied, message }) {
+  state.gps.error = message;
+  feedback(message);
+  if (denied) stopGps();
+  render();
+}
+
+function toggleGps() {
+  if (state.gps.watching) return stopGps();
+  const reason = unavailableReason();
+  if (reason) return onGpsError({ denied: false, message: reason });
+  Object.assign(state.gps, { watching: true, error: null });
+  stopWatching = watchPosition(onFix, onGpsError);
   render();
 }
 
@@ -124,13 +158,8 @@ function updateTrip() {
   const key = facility && `${incident.id}:${facility.id}`;
   if (state.trip?.key !== key) {
     if (state.trip && facility) feedback(`Destination: ${facility.name}.`);
-    clearInterval(state.trip?.timer);
     state.trip = facility ? newTrip(key) : null;
     if (state.trip) loadRoute(state.trip, incident.id);
-  }
-  if (incident?.status === 'arrived' && state.trip) {
-    clearInterval(state.trip.timer);
-    Object.assign(state.trip, { timer: null, progress: 1 });
   }
 }
 
@@ -162,7 +191,6 @@ function onData({ missions, incident }) {
 }
 
 function setOnline(online) {
-  if (!online) pause();
   state.online = online;
   render();
 }
@@ -206,7 +234,7 @@ boot('/driver.html', (user) => {
     event.target.blur();
     reload();
   });
-  byId('btn-nav-toggle').addEventListener('click', toggleNavigation);
+  byId('btn-nav-toggle').addEventListener('click', toggleGps);
   byId('btn-refresh').addEventListener('click', actions.recalculate);
   byId('btn-obstruction').addEventListener('click', actions.obstruction);
   byId('btn-contact').addEventListener('click', actions.contact);

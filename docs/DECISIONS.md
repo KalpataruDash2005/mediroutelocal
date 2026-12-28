@@ -53,3 +53,9 @@ with one OSRM table request and passes them to the optimizer (`road` per candida
 Hard constraints are unchanged. Without road figures the optimizer ranks by straight line. Ranking, confirmation and
 the driver route share one origin rule: the pickup, or the ambulance position recorded since the destination was
 first confirmed.
+
+**Device GPS (user request, 2026-12-28).** Replaces the simulated drive. Tracking starts only on the driver's
+action. Fixes worse than 100 m are shown but not used or recorded; no fix for 30 s is shown as stale. More than 60 m
+off the route records the position and fetches a new route, at most every 20 s. Arrival stays a human confirmation.
+The `simulated` and `manual` location sources remain for seed data and tests.
+

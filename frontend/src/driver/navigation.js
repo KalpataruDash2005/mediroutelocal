@@ -64,3 +64,28 @@ export function nextManeuver(steps, travelledKm, totalKm) {
 
 export const formatMeters = (km) =>
   km < 1 ? `${Math.max(0, Math.round((km * 1000) / 10) * 10)} m` : `${km.toFixed(1)} km`;
+
+/** The nearest point of the path to a position: share travelled, distance off the path, next vertex. */
+export function snap({ geometry, km, length }, { latitude, longitude }) {
+  const shrink = Math.cos((latitude * Math.PI) / 180);
+  let best = { offKm: Infinity, progress: 0, next: 1 };
+  for (let i = 1; i < geometry.length; i += 1) {
+    const [aLat, aLon] = geometry[i - 1];
+    const [bLat, bLon] = geometry[i];
+    const dx = (bLon - aLon) * shrink;
+    const dy = bLat - aLat;
+    const span = dx * dx + dy * dy;
+    const t = span
+      ? Math.min(1, Math.max(0, ((longitude - aLon) * shrink * dx + (latitude - aLat) * dy) / span))
+      : 0;
+    const offKm = distanceKm(
+      { latitude, longitude },
+      { latitude: aLat + (bLat - aLat) * t, longitude: aLon + (bLon - aLon) * t }
+    );
+    if (offKm < best.offKm) {
+      const along = km[i - 1] + (km[i] - km[i - 1]) * t;
+      best = { offKm, progress: length ? along / length : 0, next: i };
+    }
+  }
+  return best;
+}

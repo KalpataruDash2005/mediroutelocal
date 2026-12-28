@@ -36,7 +36,7 @@
             </span>
             <span class="drv-stat">
               <i data-lucide="map-pin" aria-hidden="true"></i
-              ><span class="drv-label">Simulated GPS</span>
+              ><span id="gps-state" class="drv-label">GPS off</span>
             </span>
             <span class="drv-stat" role="status">
               <span id="net-icon"><i data-lucide="wifi" aria-hidden="true"></i></span
@@ -90,7 +90,7 @@
             <p id="eta-source" class="drv-note"></p>
             <p id="destination-note" class="drv-note"></p>
           </div>
-          <p id="route-mode" class="drv-sim">Ambulance position and movement are simulated</p>
+          <p id="route-mode" class="drv-sim">GPS is off</p>
         </section>
 
         <p id="driver-feedback" class="drv-toast hidden" role="status"></p>
@@ -118,13 +118,13 @@
               <i data-lucide="radio" aria-hidden="true"></i>
               <span id="live-state">Connecting</span>
             </p>
-            <p><span>Speed (sim.)</span><strong id="nav-speed">—</strong></p>
+            <p><span>Speed (GPS)</span><strong id="nav-speed">—</strong></p>
             <p><span>Arrival In</span><strong id="arrival-in">—</strong></p>
           </div>
           <div class="drv-actions">
             <div class="drv-card drv-bar">
               <button id="btn-nav-toggle" type="button">
-                <span id="nav-toggle-icon"></span><span id="nav-toggle-label">Start</span>
+                <span id="nav-toggle-icon"></span><span id="nav-toggle-label">Start GPS</span>
               </button>
               <button id="btn-refresh" type="button">
                 <i data-lucide="refresh-cw" aria-hidden="true"></i><span>Recalculate</span>

@@ -20,12 +20,11 @@ export function createActions({ state, feedback, reload }) {
         'Contact request recorded in the incident timeline. No call is placed: use radio or phone.'
       ),
 
-    /** Discards the simulated trip so it is rebuilt from the latest server position. */
+    /** Discards the route so it is rebuilt from the latest server position. */
     async recalculate() {
-      clearInterval(state.trip?.timer);
       state.trip = null;
       await reload();
-      feedback('Simulated route recalculated.');
+      feedback('Route recalculated.');
     },
 
     async arrive() {
