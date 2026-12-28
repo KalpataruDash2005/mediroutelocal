@@ -26,7 +26,7 @@ const ambulanceId = (n) => id('d', 'a', n);
 const SOURCE = 'synthetic-seed';
 
 const tenants = [
-  [DEMO, 'Demo Emergency Coordination (SYNTHETIC)', 'emergency_coordination', 'Demo City (fictional)'],
+  [DEMO, 'Demo Emergency Coordination (SYNTHETIC)', 'emergency_coordination', 'Vadodara (demo)'],
   [OTHER, 'Other Demo Organization (SYNTHETIC)', 'ambulance_operator', 'Elsewhere (fictional)'],
 ];
 
@@ -36,7 +36,7 @@ const facilities = [
     id: facilityId(1),
     tenantId: DEMO,
     name: 'Lakeside Demo General Hospital (SYNTHETIC)',
-    at: [12.9855, 77.6012],
+    at: [22.3215, 73.187],
     available: [
       'emergency_department',
       'icu',
@@ -54,7 +54,7 @@ const facilities = [
     id: facilityId(2),
     tenantId: DEMO,
     name: 'Northgate Demo Medical Centre (SYNTHETIC)',
-    at: [13.0102, 77.5831],
+    at: [22.34, 73.179],
     available: [
       'emergency_department',
       'icu',
@@ -71,7 +71,7 @@ const facilities = [
     id: facilityId(3),
     tenantId: DEMO,
     name: 'Riverbend Demo Trauma Institute (SYNTHETIC)',
-    at: [12.9402, 77.5699],
+    at: [22.278, 73.165],
     available: [
       'emergency_department',
       'icu',
@@ -88,7 +88,7 @@ const facilities = [
     id: facilityId(4),
     tenantId: DEMO,
     name: 'Eastfield Demo Community Hospital (SYNTHETIC)',
-    at: [12.9731, 77.6208],
+    at: [22.31, 73.215],
     available: ['emergency_department', 'stroke_unit'],
     unavailable: ['icu', 'ventilator'],
     status: 'accepting',
@@ -98,7 +98,7 @@ const facilities = [
     id: facilityId(5),
     tenantId: DEMO,
     name: 'Hillcrest Demo Children and Family Hospital (SYNTHETIC)',
-    at: [12.9539, 77.6265],
+    at: [22.292, 73.218],
     available: ['emergency_department', 'icu', 'pediatric_emergency', 'ventilator'],
     status: 'accepting',
     minutesAgo: 180, // stale on purpose
@@ -107,7 +107,7 @@ const facilities = [
     id: facilityId(6),
     tenantId: DEMO,
     name: 'Southport Demo Clinic (SYNTHETIC)',
-    at: [12.9288, 77.6044],
+    at: [22.265, 73.192],
     available: ['emergency_department', 'icu'],
     unknown: ['ventilator'],
   },
@@ -115,7 +115,7 @@ const facilities = [
     id: id('e', 'f', 1),
     tenantId: OTHER,
     name: 'Other-Tenant Demo Hospital (SYNTHETIC)',
-    at: [12.9769, 77.5993],
+    at: [22.315, 73.185],
     available: ['emergency_department', 'icu'],
     status: 'accepting',
     minutesAgo: 2,
@@ -127,9 +127,9 @@ const ambulances = [
     id: ambulanceId(1),
     callSign: 'DEMO-AMB-1',
     vehicleType: 'advanced_life_support',
-    at: [12.9716, 77.5946],
+    at: [22.3072, 73.1812],
   },
-  { id: ambulanceId(2), callSign: 'DEMO-AMB-2', vehicleType: 'basic_life_support', at: [12.9612, 77.6101] },
+  { id: ambulanceId(2), callSign: 'DEMO-AMB-2', vehicleType: 'basic_life_support', at: [22.297, 73.195] },
 ];
 
 const users = [
@@ -182,10 +182,10 @@ export async function seed({ log = console.log } = {}) {
       await db.query(
         `INSERT INTO facilities (id, tenant_id, name, latitude, longitude, address, contact_name, contact_phone,
                                  data_owner, is_synthetic)
-         VALUES ($1, $2, $3, $4, $5, 'Fictional address, Demo City', 'Demo Contact (fictional)', '000-000-0000',
+         VALUES ($1, $2, $3, $4, $5, 'Fictional address, Vadodara', 'Demo Contact (fictional)', '000-000-0000',
                  'Synthetic seed data', true)
          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, latitude = EXCLUDED.latitude,
-           longitude = EXCLUDED.longitude, updated_at = now()`,
+           longitude = EXCLUDED.longitude, address = EXCLUDED.address, updated_at = now()`,
         [f.id, f.tenantId, f.name, ...f.at],
       );
     }
@@ -256,7 +256,10 @@ export async function seed({ log = console.log } = {}) {
     }
 
     for (const a of ambulances) {
-      if ((await findAmbulanceById(DEMO, a.id, undefined, db)).location) continue;
+      // Keep a reported position unless it is nowhere near the demo area (over about 50 km away).
+      const { location } = await findAmbulanceById(DEMO, a.id, undefined, db);
+      const near = location && Math.abs(location.latitude - a.at[0]) < 0.5 && Math.abs(location.longitude - a.at[1]) < 0.5;
+      if (near) continue;
       await addAmbulanceLocation(
         { tenantId: DEMO, ambulanceId: a.id, latitude: a.at[0], longitude: a.at[1], source: 'simulated' },
         db,

@@ -14,7 +14,7 @@ from app.schemas.medical import (
 # Fixed so that a seed always yields the same scenario and result.
 SIMULATION_EPOCH = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 CAPABILITY_CODES = ("emergency_department", "icu", "trauma_care", "cardiac_care", "stroke_care")
-_CENTER = (12.9716, 77.5946)
+_CENTER = (22.3072, 73.1812)  # Vadodara
 
 
 def build_scenario(seed: int, facility_count: int) -> EvaluateRequest:

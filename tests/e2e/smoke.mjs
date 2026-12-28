@@ -50,8 +50,8 @@ for (const i of open.data ?? []) {
 const me = await call(driver, 'GET', '/v1/me');
 const ambulanceId = me.data.ambulanceId;
 const created = await call(medic, 'POST', '/v1/incidents', {
-  pickupLatitude: 12.9716,
-  pickupLongitude: 77.5946,
+  pickupLatitude: 22.3072,
+  pickupLongitude: 73.1812,
   pickupDescription: 'SYNTHETIC e2e pickup',
   ambulanceId,
 });
