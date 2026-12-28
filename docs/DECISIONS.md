@@ -43,3 +43,7 @@ project brief. Where they conflict, the brief wins and the conflict is listed he
 | D25 | Access audit volume | `incident.viewed` is recorded at most once per user and incident every 15 minutes because screens poll. |
 | D26 | Known limitation: lockout | Five failed logins lock an account for 15 minutes, so someone who knows an email can lock it deliberately. |
 | D27 | Driver UI (user, 2026-12-28) | Follows `docs/design/driver-3d.webp` and `driver-flat.webp` (one layout, 3D/flat toggle). Supersedes `driver.html`. |
+
+**Road navigation and Vadodara (user request, 2026-12-28).** The driver page is a flat Leaflet map only; the drawn
+3D city was removed. The route comes from `GET /v1/incidents/:id/route`: the backend asks an OSRM server
+(`ROUTING_URL`), caches road answers in Redis for 10 minutes and falls back to a labelled straight line.  Demo data and map defaults are in Vadodara.

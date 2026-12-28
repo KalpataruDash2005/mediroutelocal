@@ -1,4 +1,4 @@
-/* Driver screen, following docs/design/driver-3d.webp and driver-flat.webp. */
+/* Driver screen: a flat Leaflet map with cards over it (layout from docs/design/driver-flat.webp). */
 .drv {
   --navy: #0b2a44;
   --teal: #0f8b8d;
@@ -12,21 +12,56 @@
   color: var(--navy);
   background: #e9eef2;
 }
-.drv-canvas {
+.drv-map {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-  touch-action: none;
+  z-index: 0; /* keeps Leaflet's own layers under the overlay */
+}
+.drv-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.drv-arrow {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--navy);
+  box-shadow: 0 2px 8px rgba(11, 42, 68, 0.4);
+}
+.drv-arrow::after {
+  content: '';
+  display: block;
+  width: 0;
+  height: 0;
+  margin: 4px auto 0;
+  border-inline: 8px solid transparent;
+  border-bottom: 17px solid #fff;
+}
+.drv-hospital {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 3px solid #fff;
+  border-radius: 10px;
+  background: var(--red);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
 }
 .drv-overlay {
   position: absolute;
   inset: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: max(16px, env(safe-area-inset-top)) 18px max(12px, env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
   pointer-events: none;
 }
 .drv-overlay :is(header > *, section, footer > *, .drv-controls, .drv-toast) {
@@ -256,10 +291,6 @@
   height: 64px;
   font-size: 26px;
 }
-.drv-controls .drv-view {
-  font-size: 16px;
-  font-weight: 700;
-}
 .drv-bottom {
   margin-top: auto;
   display: flex;
@@ -355,6 +386,15 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.85);
   font-size: 12px;
+}
+
+@media (max-width: 1200px) {
+  .drv-stat {
+    padding: 0 8px;
+  }
+  .drv-brand {
+    padding-right: 10px;
+  }
 }
 
 @media (max-width: 1100px) {
@@ -476,5 +516,69 @@
   }
   .drv-arrive {
     min-height: 56px;
+  }
+}
+
+/* Short windows: compact cards so the map and route stay visible. */
+@media (max-height: 760px) {
+  .drv-overlay {
+    gap: 8px;
+  }
+  .drv-turn-icon {
+    width: 64px;
+    min-height: 64px;
+    font-size: 30px;
+  }
+  .drv-turn-title {
+    font-size: 20px;
+  }
+  .drv-turn-street,
+  .drv-dest-name,
+  .drv-figures {
+    font-size: 15px;
+  }
+  .drv-dest {
+    gap: 2px;
+    padding: 6px 0;
+  }
+  #eta-source {
+    display: none; /* the map label below still says what is real and what is simulated */
+  }
+  .drv-sim {
+    padding-block: 3px;
+  }
+  .drv-bottom {
+    gap: 6px;
+  }
+  .drv-live {
+    padding: 6px 4px;
+  }
+  .drv-live strong {
+    font-size: 16px;
+  }
+  .drv-bar {
+    padding: 6px 4px;
+  }
+  .drv-bar svg.lucide,
+  .drv-bar span:first-child svg.lucide {
+    font-size: 20px;
+  }
+  .drv-arrive {
+    min-height: 44px;
+    padding-block: 6px;
+    font-size: 17px;
+  }
+  .drv-arrive svg.lucide {
+    font-size: 24px;
+  }
+  .drv-controls {
+    top: auto;
+    bottom: 190px;
+    gap: 6px;
+  }
+  .drv-controls .drv-round {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
   }
 }

@@ -12,12 +12,12 @@
   </head>
   <body class="font-body antialiased">
     <main class="drv">
-      <canvas
-        id="city-canvas"
-        class="drv-canvas"
-        role="img"
-        aria-label="Simulated map with a fictional street grid showing ambulance, incident and hospital"
-      ></canvas>
+      <div
+        id="nav-map"
+        class="drv-map"
+        role="region"
+        aria-label="Map showing the route, ambulance, pickup and hospital"
+      ></div>
 
       <div class="drv-overlay">
         <header class="drv-top">
@@ -31,7 +31,8 @@
               MediRoute
             </span>
             <span class="drv-stat" role="status">
-              <span id="nav-dot" class="drv-dot"></span><span id="nav-state" class="drv-label">Loading</span>
+              <span id="nav-dot" class="drv-dot"></span
+              ><span id="nav-state" class="drv-label">Loading</span>
             </span>
             <span class="drv-stat">
               <i data-lucide="map-pin" aria-hidden="true"></i
@@ -81,13 +82,15 @@
               <span id="destination-name">—</span>
             </p>
             <p class="drv-figures">
-              <span><i data-lucide="car" aria-hidden="true"></i><span id="nav-distance">—</span></span>
+              <span
+                ><i data-lucide="car" aria-hidden="true"></i><span id="nav-distance">—</span></span
+              >
               <span><i data-lucide="clock" aria-hidden="true"></i><span id="nav-eta">—</span></span>
             </p>
             <p id="eta-source" class="drv-note"></p>
             <p id="destination-note" class="drv-note"></p>
           </div>
-          <p class="drv-sim">Simulated navigation · not real road guidance</p>
+          <p id="route-mode" class="drv-sim">Ambulance position and movement are simulated</p>
         </section>
 
         <p id="driver-feedback" class="drv-toast hidden" role="status"></p>
@@ -99,11 +102,13 @@
           <button id="btn-zoom-out" type="button" class="drv-round" aria-label="Zoom out">
             <i data-lucide="minus"></i>
           </button>
-          <button id="btn-follow" type="button" class="drv-round" aria-label="Recentre on ambulance">
+          <button
+            id="btn-follow"
+            type="button"
+            class="drv-round"
+            aria-label="Recentre on ambulance"
+          >
             <i data-lucide="navigation"></i>
-          </button>
-          <button id="btn-view" type="button" class="drv-round drv-view" aria-pressed="false">
-            2D
           </button>
         </div>
 

@@ -7,10 +7,9 @@ import { boot } from '../ui/boot.js';
 import { setIcon } from '../ui/icons.js';
 import { can } from '../utils/roles.js';
 import { createActions } from './actions.js';
-import { createCityMap } from './cityMap.js';
+import { createNavMap } from './navMap.js';
 import { renderPanel, renderScene } from './view.js';
-import { buildRoute, seedOf } from './route.js';
-import { routeTotals } from './travel.js';
+import { measure, pointAt } from './navigation.js';
 
 const TICK_MS = 250;
 const STEP = 1 / 360; // about ninety seconds of simulated driving
@@ -51,30 +50,29 @@ const destinationOf = (incident) =>
     ? incident.destinationFacility
     : null;
 
-function currentPosition(incident) {
-  return (
-    incident.ambulanceLocation ?? {
-      latitude: incident.pickupLatitude,
-      longitude: incident.pickupLongitude
-    }
-  );
-}
+/** A trip is the simulated drive along the road route for one mission and destination. */
+const newTrip = (key) => ({
+  key,
+  route: null,
+  path: null,
+  progress: 0,
+  started: false,
+  timer: null,
+  postedAt: 0
+});
 
-/** A trip is the simulated drive for one mission and destination. */
-function newTrip(incident, facility) {
-  const from = currentPosition(incident);
-  const pickup = { latitude: incident.pickupLatitude, longitude: incident.pickupLongitude };
-  return {
-    key: `${incident.id}:${facility.id}`,
-    from,
-    to: { latitude: facility.latitude, longitude: facility.longitude },
-    route: buildRoute(seedOf(incident.id + facility.id)),
-    totals: routeTotals(incident.destinationDecisions.at(-1), from, facility, pickup),
-    progress: 0,
-    started: false,
-    timer: null,
-    postedAt: 0
-  };
+async function loadRoute(trip, incidentId) {
+  try {
+    const route = await get(paths.route(incidentId));
+    if (state.trip !== trip) return;
+    Object.assign(trip, { route, path: measure(route.geometry) });
+    if (state.incident.status === 'arrived') trip.progress = 1;
+    render();
+  } catch (error) {
+    if (state.trip !== trip) return;
+    state.trip = null; // the next poll tries again
+    feedback(`Route not loaded: ${error.message}`);
+  }
 }
 
 function render() {
@@ -92,10 +90,10 @@ function pause() {
 function postLocation() {
   const { user, trip } = state;
   if (!user.ambulanceId || !can(user, 'ambulance:location')) return;
-  const { from, to, progress } = trip;
+  const { latitude, longitude } = pointAt(trip.path, trip.progress);
   post(paths.ambulanceLocations(user.ambulanceId), {
-    latitude: from.latitude + (to.latitude - from.latitude) * progress,
-    longitude: from.longitude + (to.longitude - from.longitude) * progress,
+    latitude,
+    longitude,
     source: 'simulated'
   }).catch((error) => feedback(`Simulated location not saved: ${error.message}`));
 }
@@ -113,7 +111,7 @@ function tick() {
 
 function toggleNavigation() {
   const { trip } = state;
-  if (!trip) return;
+  if (!trip?.path) return;
   if (trip.timer) return pause();
   trip.started = true;
   trip.timer = setInterval(tick, TICK_MS);
@@ -127,7 +125,8 @@ function updateTrip() {
   if (state.trip?.key !== key) {
     if (state.trip && facility) feedback(`Destination: ${facility.name}.`);
     clearInterval(state.trip?.timer);
-    state.trip = facility ? newTrip(incident, facility) : null;
+    state.trip = facility ? newTrip(key) : null;
+    if (state.trip) loadRoute(state.trip, incident.id);
   }
   if (incident?.status === 'arrived' && state.trip) {
     clearInterval(state.trip.timer);
@@ -170,7 +169,7 @@ function setOnline(online) {
 
 boot('/driver.html', (user) => {
   state.user = user;
-  map = createCityMap(byId('city-canvas'));
+  map = createNavMap(byId('nav-map'));
   setIcon(byId('turn-icon'), 'flag');
   setIcon(byId('nav-toggle-icon'), 'play');
 
@@ -215,11 +214,6 @@ boot('/driver.html', (user) => {
   byId('btn-zoom-in').addEventListener('click', map.zoomIn);
   byId('btn-zoom-out').addEventListener('click', map.zoomOut);
   byId('btn-follow').addEventListener('click', map.recentre);
-  byId('btn-view').addEventListener('click', (event) => {
-    const flat = map.toggleView() === 'flat';
-    event.currentTarget.textContent = flat ? '3D' : '2D';
-    event.currentTarget.setAttribute('aria-pressed', String(flat));
-  });
 
   window.addEventListener('offline', () => setOnline(false));
   window.addEventListener('online', () => reload());

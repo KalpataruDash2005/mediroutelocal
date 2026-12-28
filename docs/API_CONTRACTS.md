@@ -159,3 +159,9 @@ Exclusion codes: MISSING_CAPABILITY, CAPABILITY_UNAVAILABLE, CAPABILITY_UNKNOWN,
 The backend adds `latitude`/`longitude` to ranked entries and `runId`/`createdAt`.
 
 POST /v1/simulate {seed:int, facilityCount:int(1-50)} -> {isSimulated:true, scenario: <evaluate request>, result: <evaluate response>} (deterministic per seed).
+
+## Road route (2026-12-28)
+`GET /v1/incidents/:id/route` (`incident:read`; ambulance operators only for their own ambulance).
+Data: `{ source: "osrm"|"straight_line", facilityId, distanceKm, durationMinutes, geometry: [[lat,lon]],
+steps: [{ type, modifier, street, atKm }] }`. 409 while no destination is confirmed or the incident is closed.
+Starts at the pickup, or the ambulance position recorded since the destination was first confirmed.
