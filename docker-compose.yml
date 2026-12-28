@@ -69,7 +69,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
       OPTIMIZATION_URL: http://optimization:8000
-      ROUTING_URL: ${ROUTING_URL:-https://router.project-osrm.org}
+      ROUTING_URL: ${ROUTING_URL:-http://routing:5000}
       OPTIMIZATION_TOKEN: ${OPTIMIZATION_TOKEN}
       STATUS_FRESHNESS_MINUTES: ${STATUS_FRESHNESS_MINUTES:-30}
       RECEIVING_REQUEST_TTL_MINUTES: ${RECEIVING_REQUEST_TTL_MINUTES:-15}
@@ -88,6 +88,15 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  # Self-hosted road routing for Gujarat. Build its data first: scripts/prepare-routing.ps1
+  routing:
+    image: ghcr.io/project-osrm/osrm-backend:v5.27.1
+    profiles: ["app"]
+    command: ["osrm-routed", "--algorithm", "mld", "/data/gujarat.osrm"]
+    volumes: ["./routing-data:/data:ro"]
+    ports: ["127.0.0.1:55000:5000"]
+    restart: unless-stopped
 
   frontend:
     build:
