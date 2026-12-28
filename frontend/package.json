@@ -1,0 +1,31 @@
+{
+  "name": "mediroute-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "format": "prettier --write \"src/**/*.{js,css}\" \"test/**/*.js\" \"*.js\"",
+    "format:check": "prettier --check \"src/**/*.{js,css}\" \"test/**/*.js\" \"*.js\"",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "leaflet": "^1.9.4",
+    "lucide": "^1.96.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@tailwindcss/container-queries": "^0.1.1",
+    "@tailwindcss/forms": "^0.5.11",
+    "autoprefixer": "^10.7.1",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.1",
+    "postcss": "^8.5.35",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^3.4.19",
+    "vite": "^8.4.6"
+  }
+}

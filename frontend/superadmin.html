@@ -1,0 +1,191 @@
+<!-- Superadmin — Project Control -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Superadmin — Project Control — MediRoute</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body class="bg-background text-text-main font-body antialiased">
+
+  <div class="min-h-screen flex flex-col bg-background">
+    <!-- Superadmin Topbar -->
+    <header class="h-14 bg-primary-dark text-on-primary-dark px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0 border-b border-secondary-dark">
+      <div class="flex items-center gap-3">
+        <span class="w-8 h-8 rounded bg-primary flex items-center justify-center text-on-primary shrink-0">
+          <i data-lucide="shield-check" class="w-4 h-4" aria-hidden="true"></i>
+        </span>
+        <div class="flex items-center gap-2.5">
+          <span class="font-headline text-title-sm text-on-primary-dark">MediRoute</span>
+          <span class="px-2 py-0.5 rounded-sm bg-secondary-dark font-mono text-label-sm text-on-secondary-dark">SUPERADMIN CONTROL</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div id="health-pill" role="status" class="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-neutral-container text-on-neutral-container">
+          <span id="health-dot" class="w-2 h-2 rounded-full bg-border-strong" aria-hidden="true"></span>
+          <span id="health-label" class="text-label-sm">Checking…</span>
+        </div>
+        <span class="text-body-sm text-on-primary-dark/80" id="user-name"></span>
+        <button id="sign-out" type="button" class="px-2.5 py-1 rounded border border-secondary-dark text-label-md text-on-primary-dark hover:bg-secondary-dark">Sign out</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto flex flex-col gap-6">
+      <!-- Header -->
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 class="font-headline text-display-md text-text-main">Project Control Center</h1>
+          <p class="text-body-md text-text-secondary mt-0.5">Access and control ambulance drivers, paramedic hospital entries, and platform settings from one place.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <a href="/driver.html" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-border-strong bg-surface text-text-main text-title-sm hover:bg-surface-subtle">
+            <i data-lucide="map" class="w-4 h-4 text-primary" aria-hidden="true"></i>
+            <span>Open Driver Map</span>
+          </a>
+          <a href="/paramedic.html" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-border-strong bg-surface text-text-main text-title-sm hover:bg-surface-subtle">
+            <i data-lucide="building-2" class="w-4 h-4 text-primary" aria-hidden="true"></i>
+            <span>Open Paramedic Portal</span>
+          </a>
+          <button type="button" id="btn-add-user" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary text-title-sm hover:bg-primary-dark hover:text-on-primary-dark">
+            <i data-lucide="user-plus" class="w-4 h-4" aria-hidden="true"></i>
+            <span>Add User / Unit</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Overview -->
+      <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+        <article class="bg-surface border border-border rounded-md p-5 shadow-sm flex flex-col justify-between gap-2">
+          <span class="text-label-md text-text-secondary">Ambulance Drivers</span>
+          <p class="font-headline text-display-md text-text-main tabular-nums" id="kpi-drivers">…</p>
+          <span class="text-body-sm text-text-secondary" id="kpi-drivers-note"></span>
+        </article>
+        <article class="bg-surface border border-border rounded-md p-5 shadow-sm flex flex-col justify-between gap-2">
+          <span class="text-label-md text-text-secondary">Paramedics &amp; Hospitals</span>
+          <p class="font-headline text-display-md text-text-main tabular-nums" id="kpi-hospitals">…</p>
+          <span class="text-body-sm text-text-secondary" id="kpi-hospitals-note"></span>
+        </article>
+        <article class="bg-surface border border-border rounded-md p-5 shadow-sm flex flex-col justify-between gap-2">
+          <span class="text-label-md text-text-secondary">Active Incidents</span>
+          <p class="font-headline text-display-md text-text-main tabular-nums" id="kpi-incidents">…</p>
+          <span class="text-body-sm text-text-secondary" id="kpi-incidents-note"></span>
+        </article>
+        <article class="bg-surface border border-border rounded-md p-5 shadow-sm flex flex-col justify-between gap-2">
+          <span class="text-label-md text-text-secondary">Platform Access</span>
+          <div class="flex items-baseline justify-between">
+            <p class="font-headline text-display-md text-text-main" id="kpi-access">…</p>
+            <span class="px-2.5 py-0.5 rounded-full text-label-sm bg-neutral-container text-on-neutral-container">Demo</span>
+          </div>
+          <span class="text-body-sm text-text-secondary">Your organization only</span>
+        </article>
+      </section>
+
+      <p id="admin-message" role="status" class="hidden text-body-sm px-3 py-2 rounded"></p>
+
+      <!-- Tabs + Control Table -->
+      <section class="bg-surface border border-border rounded-md shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2" role="tablist">
+            <button type="button" data-tab="users" role="tab" class="sa-tab px-3.5 py-1.5 rounded text-label-md bg-primary text-on-primary">Users &amp; Roles</button>
+            <button type="button" data-tab="hospitals" role="tab" class="sa-tab px-3.5 py-1.5 rounded text-label-md bg-surface-subtle text-text-secondary border border-border hover:text-text-main">Hospitals &amp; Facilities</button>
+            <button type="button" data-tab="controls" role="tab" class="sa-tab px-3.5 py-1.5 rounded text-label-md bg-surface-subtle text-text-secondary border border-border hover:text-text-main">System Controls</button>
+          </div>
+          <input id="sa-search" aria-label="Search" type="search" placeholder="Search users, units, or hospitals..." class="rounded border border-border-strong bg-surface px-3 py-1.5 text-body-sm text-text-main w-full sm:w-64 focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+        </div>
+
+        <!-- Tab 1: Users & Roles -->
+        <div id="tab-users" class="sa-panel overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-surface-subtle border-b border-border">
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Name / Unit</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Role</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Assigned Page</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Status</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium text-right">Control</th>
+              </tr>
+            </thead>
+            <tbody id="user-rows" class="divide-y divide-border"></tbody>
+          </table>
+        </div>
+
+        <!-- Tab 2: Hospitals & Facilities -->
+        <div id="tab-hospitals" class="sa-panel hidden overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-surface-subtle border-b border-border">
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Hospital</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Facilities</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium">Status</th>
+                <th scope="col" class="px-4 py-3 text-label-md text-text-secondary font-medium text-right">Control</th>
+              </tr>
+            </thead>
+            <tbody id="hospital-rows" class="divide-y divide-border"></tbody>
+          </table>
+        </div>
+
+        <!-- Tab 3: System Controls -->
+        <div id="tab-controls" class="sa-panel hidden p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 rounded border border-border bg-surface-subtle flex items-center justify-between gap-4">
+            <div>
+              <h3 class="text-title-sm text-text-main">Live GPS Telemetry for Drivers</h3>
+              <p class="text-body-sm text-text-secondary">Off: no approved GPS feed exists. Positions are entered manually or simulated. Read-only.</p>
+            </div>
+            <input type="checkbox" disabled aria-label="Live GPS telemetry (not available)" class="rounded border-border-strong text-primary focus:ring-primary w-5 h-5">
+          </div>
+          <div class="p-4 rounded border border-border bg-surface-subtle flex items-center justify-between gap-4">
+            <div>
+              <h3 class="text-title-sm text-text-main">Flag Unconfirmed Hospitals (&gt; 30 min)</h3>
+              <p class="text-body-sm text-text-secondary">Always on: reports older than the freshness window (default 30 minutes) show as not confirmed. Cannot be switched off.</p>
+            </div>
+            <input type="checkbox" checked disabled aria-label="Stale hospital flag (always on)" class="rounded border-border-strong text-primary focus:ring-primary w-5 h-5">
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add User Modal -->
+<div id="add-user-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" class="hidden fixed inset-0 z-50 bg-primary-dark/50 flex items-center justify-center p-4">
+    <div class="bg-surface border border-border rounded-md shadow-xl w-full max-w-md p-6 flex flex-col gap-4">
+      <div class="flex items-center justify-between pb-3 border-b border-border">
+        <h2 id="modal-title" class="font-headline text-headline-md text-text-main">Add Driver or Paramedic</h2>
+        <button type="button" data-close aria-label="Close modal" class="w-8 h-8 rounded border border-border flex items-center justify-center text-text-secondary hover:text-text-main">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <form id="user-form" class="flex flex-col gap-3">
+        <label class="flex flex-col gap-1">
+          <span class="text-label-md text-text-main">Role</span>
+          <select name="role" class="rounded border border-border-strong px-3 py-2 text-body-sm text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+            <option value="ambulance_operator">Ambulance Driver (Map Only)</option>
+            <option value="paramedic">Paramedic (Patient, Hospital &amp; Facilities)</option>
+            <option value="tenant_admin">Superadmin</option>
+            <option value="unit">Ambulance unit only (no account)</option>
+          </select>
+        </label>
+        <div data-for="account" class="flex flex-col gap-3">
+          <label class="flex flex-col gap-1"><span class="text-label-md text-text-main">Full Name</span><input name="fullName" type="text" maxlength="200" placeholder="e.g., Alex Rivera" class="rounded border border-border-strong px-3 py-2 text-body-sm text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none"></label>
+          <label class="flex flex-col gap-1"><span class="text-label-md text-text-main">Email</span><input name="email" type="email" class="rounded border border-border-strong px-3 py-2 text-body-sm text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none"></label>
+        </div>
+        <label data-for="driver" class="flex flex-col gap-1"><span class="text-label-md text-text-main">Ambulance</span><select name="ambulanceId" class="rounded border border-border-strong px-3 py-2 text-body-sm text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none"></select></label>
+        <div data-for="new-unit" class="grid grid-cols-2 gap-3">
+          <label class="flex flex-col gap-1"><span class="text-label-md text-text-main">Call sign</span><input name="callSign" type="text" maxlength="50" placeholder="AMB-10" class="rounded border border-border-strong px-3 py-2 text-body-sm text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none"></label>
+          <label class="flex flex-col gap-1"><span class="text-label-md text-text-main">Vehicle type</span><input name="vehicleType" type="text" maxlength="100" placeholder="Advanced life support" class="rounded border border-border-strong px-3 py-2 text-body-sm text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none"></label>
+        </div>
+        <p data-error role="alert" class="hidden text-body-sm px-3 py-2 rounded bg-critical-container text-on-critical-container"></p>
+      </form>
+      <div id="invite-result" role="status" class="hidden flex-col gap-2 text-body-sm"></div>
+      <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-border">
+        <button type="button" data-close class="px-4 py-2 rounded border border-border-strong text-text-main text-title-sm hover:bg-surface-subtle">Cancel</button>
+        <button type="submit" form="user-form" id="btn-create" class="px-4 py-2 rounded bg-primary text-on-primary text-title-sm hover:bg-primary-dark hover:text-on-primary-dark">Create Account</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/superadmin/main.js"></script>
+
+
+</body></html>

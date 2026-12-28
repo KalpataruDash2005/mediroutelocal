@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MediRoute — Sign in</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-background text-text-main font-body antialiased">
+    <main class="min-h-screen flex items-center justify-center p-4">
+      <section
+        class="w-full max-w-sm bg-surface border border-border rounded-md shadow-sm p-6 flex flex-col gap-4"
+      >
+        <div class="flex items-center gap-3">
+          <img src="/favicon.svg" alt="" width="32" height="32" />
+          <h1 id="title" class="font-headline text-headline-lg">Sign in to MediRoute</h1>
+        </div>
+        <form id="sign-in" class="flex flex-col gap-3">
+          <label class="flex flex-col gap-1">
+            <span class="text-label-md">Email</span>
+            <input
+              name="email"
+              type="email"
+              required
+              autocomplete="username"
+              class="rounded border border-border-strong px-3 py-2 text-body-sm"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-label-md">Password</span>
+            <input
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+              class="rounded border border-border-strong px-3 py-2 text-body-sm"
+            />
+          </label>
+          <button
+            type="submit"
+            class="px-4 py-2.5 rounded bg-primary text-on-primary text-title-sm hover:bg-primary-dark hover:text-on-primary-dark"
+          >
+            Sign in
+          </button>
+        </form>
+        <form id="invite" class="hidden flex-col gap-3">
+          <label class="flex flex-col gap-1">
+            <span class="text-label-md">Invite token</span>
+            <input
+              name="token"
+              required
+              autocomplete="off"
+              class="rounded border border-border-strong px-3 py-2 text-body-sm font-mono"
+            />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-label-md">New password (10 to 72 characters)</span>
+            <input
+              name="password"
+              type="password"
+              required
+              minlength="10"
+              autocomplete="new-password"
+              class="rounded border border-border-strong px-3 py-2 text-body-sm"
+            />
+          </label>
+          <button
+            type="submit"
+            class="px-4 py-2.5 rounded bg-primary text-on-primary text-title-sm hover:bg-primary-dark hover:text-on-primary-dark"
+          >
+            Set password and sign in
+          </button>
+        </form>
+        <p
+          id="message"
+          role="alert"
+          class="hidden text-body-sm px-3 py-2 rounded bg-critical-container text-on-critical-container"
+        ></p>
+        <button type="button" id="toggle" class="text-body-sm underline self-start">
+          I have an invite token
+        </button>
+        <p class="text-label-md text-text-secondary">
+          Demo system with synthetic data. Software must never delay emergency stabilization.
+        </p>
+      </section>
+    </main>
+    <noscript>MediRoute needs JavaScript. Use your established phone or radio procedure.</noscript>
+    <script type="module" src="/src/pages/login.js"></script>
+  </body>
+</html>
