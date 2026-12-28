@@ -183,7 +183,7 @@ function destinationCard({ incident, user, reload }) {
         'p',
         { class: MUTED },
         `${formatTime(d.confirmedAt)}: ${d.facility.name}, confirmed by ${d.confirmedBy.fullName}. ` +
-          `${formatDistance(d.distanceKm)}, ${formatEta(d.etaMinutes)} (${d.routeProvider}, simulated, route data ${formatTime(d.routeDataAt)}).` +
+          `${formatDistance(d.distanceKm)}, ${formatEta(d.etaMinutes)} (${d.routeProvider === 'osrm' ? 'road route, no live traffic' : 'straight-line estimate'}, route data ${formatTime(d.routeDataAt)}).` +
           (d.reason ? ` Reason: ${d.reason}` : '')
       )
     )

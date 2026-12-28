@@ -1,5 +1,5 @@
 import pytest
-from conftest import facility
+from conftest import facility, payload
 
 
 def codes(entry):
@@ -134,3 +134,25 @@ def test_tie_break_by_freshness_then_status_then_id(run):
     expected = ["c", "d", "b", "a"]
     assert ids(run(*facilities)["ranked"]) == expected
     assert ids(run(*reversed(facilities))["ranked"]) == expected
+
+
+ROAD = {"name": "osrm", "description": "test roads"}
+
+
+def test_supplied_road_figures_decide_the_order(run):
+    near = facility("near", lon=0.0001)
+    far = facility("far", lon=1.0)
+    near["road"] = {"distanceMeters": 9000, "durationSeconds": 900}
+    far["road"] = {"distanceMeters": 4000, "durationSeconds": 300}
+    body = run(near, far, roadSource=ROAD)
+    assert ids(body["ranked"]) == ["far", "near"]
+    assert body["ranked"][0]["etaMinutes"] == 5.0
+    assert body["routeProvider"] == {**ROAD, "type": "road"}
+
+
+def test_partial_road_figures_are_rejected(client):
+    measured = facility("a")
+    measured["road"] = {"distanceMeters": 1, "durationSeconds": 1}
+    for candidates, source in (([measured, facility("b")], ROAD), ([measured], None)):
+        body = payload(*candidates, roadSource=source)
+        assert client.post("/v1/medical/evaluate", json=body).status_code in (400, 422)

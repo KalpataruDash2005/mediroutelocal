@@ -4,8 +4,8 @@ from datetime import datetime
 
 from app.core.engine import ENGINE_VERSION, evaluate_destinations
 from app.core.freshness import freshness_state, is_future_dated
-from app.core.routing import RouteProvider
-from app.models.domain import Candidate, Evaluated, GeoPoint
+from app.core.routing import RouteProvider, SuppliedRoadProvider
+from app.models.domain import Candidate, Evaluated, GeoPoint, RouteEstimate
 from app.schemas.common import Coordinates, RouteProviderInfo
 from app.schemas.medical import (
     Availability,
@@ -83,6 +83,16 @@ def _availability_text(availability: Availability, reference_time: datetime) -> 
 def evaluate(
     request: EvaluateRequest, provider: RouteProvider, generated_at: datetime
 ) -> EvaluateResponse:
+    if request.road_source:
+        provider = SuppliedRoadProvider(
+            request.road_source.name,
+            request.road_source.description,
+            {
+                _point(f.location): RouteEstimate(f.road.distance_meters, f.road.duration_seconds)
+                for f in request.candidates
+                if f.road
+            },
+        )
     availability = {
         f.facility_id: availability_of(f, request.reference_time, request.status_freshness_minutes)
         for f in request.candidates
@@ -122,7 +132,8 @@ def evaluate(
             explanation=[
                 "All required capabilities are recorded as available: "
                 f"{', '.join(request.required_capabilities)}.",
-                f"Simulated estimate: {distance_km} km, {eta_minutes} minutes.",
+                f"{'Simulated estimate' if provider.is_simulated else 'By road'}: "
+                f"{distance_km} km, {eta_minutes} minutes.",
                 _availability_text(current, request.reference_time),
                 _RECEIVING_TEXT[facility.receiving_status],
             ],

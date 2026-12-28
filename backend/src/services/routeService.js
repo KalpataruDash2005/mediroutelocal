@@ -1,23 +1,18 @@
-import { ambulances, facilities } from '../repositories/postgres/index.js';
+import { facilities } from '../repositories/postgres/index.js';
 import { getCachedRoute, setCachedRoute } from '../repositories/redis/routeCache.js';
 import { conflict, notFound } from '../utils/errors.js';
 import { assertActive, requireIncident } from './incidentService.js';
+import { routeOrigin } from './routeOrigin.js';
 import { fetchRoute } from './routingClient.js';
 
-/** Route from the ambulance's last recorded position (else the pickup) to the confirmed destination. */
+/** Route from the shared origin to the confirmed destination. */
 export async function routeToDestination(ctx, incidentId) {
   const incident = await requireIncident(ctx, incidentId);
   assertActive(incident);
   if (!incident.selectedFacilityId) throw conflict('No destination has been confirmed yet.');
   const facility = await facilities.findFacilityById(ctx.tenantId, incident.selectedFacilityId);
   if (!facility) throw notFound('Facility');
-  const ambulance = incident.ambulanceId
-    ? await ambulances.findAmbulanceById(ctx.tenantId, incident.ambulanceId)
-    : null;
-  const from = ambulance?.location ?? {
-    latitude: incident.pickupLatitude,
-    longitude: incident.pickupLongitude,
-  };
+  const from = await routeOrigin(ctx.tenantId, incident);
   const origin = { latitude: from.latitude, longitude: from.longitude };
   const to = { latitude: facility.latitude, longitude: facility.longitude };
 

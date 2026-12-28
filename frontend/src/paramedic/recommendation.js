@@ -30,7 +30,7 @@ function rankedItem(entry, box) {
     h(
       'p',
       { class: 'text-body-sm' },
-      `${formatDistance(entry.distanceKm)} · ${formatEta(entry.etaMinutes)} (simulated)`
+      `${formatDistance(entry.distanceKm)} · ${formatEta(entry.etaMinutes)}`
     ),
     h(
       'p',
@@ -94,7 +94,7 @@ export function renderRecommendation({ incident, recommendation, user, reload },
     h(
       'p',
       { class: MUTED },
-      `${recommendation.message} Ranked ${formatTime(recommendation.createdAt)} with ${recommendation.routeProvider.name} (simulated).`
+      `${recommendation.message} Ranked ${formatTime(recommendation.createdAt)} by ${recommendation.routeProvider.type === 'road' ? 'road route, without live traffic' : 'straight-line estimate, not a road route'}.`
     ),
     run,
     h(

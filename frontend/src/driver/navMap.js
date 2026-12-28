@@ -38,6 +38,20 @@ export function createNavMap(container) {
   hospital.bindTooltip(hospitalName, { permanent: true, direction: 'right', offset: [16, 0] });
   pickup.bindTooltip(pickupName, { direction: 'top' });
 
+  /** Padding that keeps the route out from under the instruction and status cards. */
+  function clearOfCards() {
+    const { clientWidth, clientHeight } = container;
+    const card = document.querySelector('.drv-turn').getBoundingClientRect();
+    const status = document.querySelector('.drv-live').getBoundingClientRect();
+    // A narrow card sits beside the route; a full-width one sits above it.
+    return card.width < clientWidth / 2
+      ? { paddingTopLeft: [card.right + 30, 90], paddingBottomRight: [110, 170] }
+      : {
+          paddingTopLeft: [30, card.bottom + 20],
+          paddingBottomRight: [70, clientHeight - status.top + 20]
+        };
+  }
+
   let follow = true;
   let framed = '';
   let position = null;
@@ -75,14 +89,10 @@ export function createNavMap(container) {
         framed = frame;
         follow = true;
         if (line.length) {
-          // Leave room for the cards above and below, in proportion to the window.
-          const { clientHeight } = container;
-          map.fitBounds(line, {
-            paddingTopLeft: [40, clientHeight * 0.32],
-            paddingBottomRight: [80, clientHeight * 0.25]
-          });
+          // No animation: it does not finish while the page is in the background.
+          map.fitBounds(line, { ...clearOfCards(), animate: false });
         } else {
-          map.setView(latLng(position), FOLLOW_ZOOM - 1);
+          map.setView(latLng(position), FOLLOW_ZOOM - 1, { animate: false });
         }
       } else if (driving && follow && position) {
         map.setView(latLng(position), Math.max(map.getZoom(), FOLLOW_ZOOM), { animate: false });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 // The client is given its server and fetch here, so nothing is contacted.
-import { fetchRoute, parseRoute } from '../../src/services/routingClient.js';
+import { fetchRoadFigures, fetchRoute, parseRoute } from '../../src/services/routingClient.js';
 
 const from = { latitude: 12.97, longitude: 77.59 };
 const to = { latitude: 12.98, longitude: 77.6 };
@@ -44,5 +44,17 @@ describe('road routing', () => {
     const route = await fetchRoute(from, to, { fetcher, baseUrl: 'http://routing.test' });
     assert.equal(route.source, 'straight_line');
     assert.equal(route.geometry.length, 2);
+  });
+
+  it('reads road figures for every destination, or none of them', async () => {
+    const answering = (body) => async () => ({ ok: true, json: async () => body });
+    const options = (body) => ({ fetcher: answering(body), baseUrl: 'http://routing.test' });
+    const full = { code: 'Ok', durations: [[60.4, 120]], distances: [[500.6, 900]] };
+    assert.deepEqual(await fetchRoadFigures(from, [to, from], options(full)), [
+      { distanceMeters: 501, durationSeconds: 60 },
+      { distanceMeters: 900, durationSeconds: 120 },
+    ]);
+    const unreachable = { code: 'Ok', durations: [[60, null]], distances: [[500, null]] };
+    assert.equal(await fetchRoadFigures(from, [to, from], options(unreachable)), null);
   });
 });

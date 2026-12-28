@@ -23,6 +23,25 @@ class RouteProvider(Protocol):
     def assumptions(self) -> list[str]: ...
 
 
+class SuppliedRoadProvider:
+    """Road figures the caller already measured, looked up by destination."""
+
+    is_simulated = False
+
+    def __init__(self, name: str, description: str, routes: dict[GeoPoint, RouteEstimate]) -> None:
+        self.info = ProviderInfo(name=name, type="road", description=description)
+        self._routes = routes
+
+    def estimate(self, origin: GeoPoint, destination: GeoPoint) -> RouteEstimate:
+        return self._routes[destination]
+
+    def assumptions(self) -> list[str]:
+        return [
+            "Distance and ETA follow roads from the routing server named above.",
+            "Live traffic and temporary road closures are not considered.",
+        ]
+
+
 class StraightLineProvider:
     """Demo estimate: great-circle distance x road factor at a fixed average speed."""
 

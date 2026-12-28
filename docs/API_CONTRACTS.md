@@ -165,3 +165,7 @@ POST /v1/simulate {seed:int, facilityCount:int(1-50)} -> {isSimulated:true, scen
 Data: `{ source: "osrm"|"straight_line", facilityId, distanceKm, durationMinutes, geometry: [[lat,lon]],
 steps: [{ type, modifier, street, atKm }] }`. 409 while no destination is confirmed or the incident is closed.
 Starts at the pickup, or the ambulance position recorded since the destination was first confirmed.
+
+Optimizer `POST /v1/medical/evaluate` (internal) optionally takes `roadSource: { name, description }` with
+`road: { distanceMeters, durationSeconds }` on every candidate; supplying only some is rejected. The response's
+`routeProvider.type` is then `road`, otherwise `simulated`.

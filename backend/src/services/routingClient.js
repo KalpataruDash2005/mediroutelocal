@@ -76,6 +76,60 @@ export function straightLine(from, to) {
   };
 }
 
+// The public OSRM server accepts 100 coordinates per table request: the origin and 99 destinations.
+const TABLE_BATCH = 99;
+const tableSchema = z.object({
+  code: z.literal('Ok'),
+  durations: z.tuple([z.array(z.number().nonnegative())]),
+  distances: z.tuple([z.array(z.number().nonnegative())]),
+});
+
+export const ROAD_SOURCE = Object.freeze({
+  name: 'osrm',
+  description: 'OpenStreetMap road routing (OSRM) without live traffic.',
+});
+
+/**
+ * Road distance and time from one origin to every destination, or null if any of them is unavailable:
+ * the caller then ranks all of them by straight line instead of mixing the two.
+ */
+export async function fetchRoadFigures(
+  from,
+  destinations,
+  { fetcher = fetch, baseUrl = env.ROUTING_URL } = {},
+) {
+  if (baseUrl === 'off' || !destinations.length) return null;
+  try {
+    const figures = [];
+    for (let start = 0; start < destinations.length; start += TABLE_BATCH) {
+      const batch = destinations.slice(start, start + TABLE_BATCH);
+      const points = [from, ...batch].map((p) => `${p.longitude},${p.latitude}`).join(';');
+      const url = `${baseUrl.replace(/\/$/, '')}/table/v1/driving/${points}?sources=0&destinations=${batch
+        .map((_, i) => i + 1)
+        .join(';')}&annotations=duration,distance`;
+      const response = await fetcher(url, {
+        headers: { 'User-Agent': 'MediRoute-demo' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`routing server responded ${response.status}`);
+      const { durations, distances } = tableSchema.parse(await response.json());
+      if (durations[0].length !== batch.length || distances[0].length !== batch.length) {
+        throw new Error('routing server answered for the wrong number of destinations');
+      }
+      batch.forEach((_, i) =>
+        figures.push({
+          distanceMeters: Math.round(distances[0][i]),
+          durationSeconds: Math.round(durations[0][i]),
+        }),
+      );
+    }
+    return figures;
+  } catch (error) {
+    logger.warn('road figures unavailable, using straight lines', { error: error.message });
+    return null;
+  }
+}
+
 export async function fetchRoute(from, to, { fetcher = fetch, baseUrl = env.ROUTING_URL } = {}) {
   if (baseUrl === 'off') return straightLine(from, to);
   const pair = [from, to].map((p) => `${p.longitude},${p.latitude}`).join(';');

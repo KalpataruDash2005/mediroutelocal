@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { withTransaction } from '../config/database/postgres.js';
 import {
-  ambulances,
   facilities,
   incidents,
   optimizationRuns,
@@ -15,32 +14,13 @@ import { availabilityOf } from '../utils/availability.js';
 import { conflict, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { record } from './auditService.js';
-import { toCandidate } from './candidates.js';
+import { toCandidate, withRoadFigures } from './candidates.js';
 import { eligibilityProblems, receivingStatusOf } from './eligibility.js';
 import { expireDueRequests } from './expiryService.js';
 import { assertActive, requireIncident } from './incidentService.js';
 import * as optimizer from './optimizerClient.js';
 import { dispatchOutbox } from './outboxService.js';
-
-/** Pickup location, or the ambulance's last recorded position once a destination is confirmed. */
-export async function routeOrigin(tenantId, incident) {
-  if (incident.status === 'destination_confirmed' && incident.ambulanceId) {
-    const ambulance = await ambulances.findAmbulanceById(tenantId, incident.ambulanceId);
-    if (ambulance?.location) {
-      const { latitude, longitude, source, recordedAt } = ambulance.location;
-      return {
-        latitude,
-        longitude,
-        note: `Route starts at the ambulance position (${source}) recorded at ${recordedAt.toISOString()}.`,
-      };
-    }
-  }
-  return {
-    latitude: incident.pickupLatitude,
-    longitude: incident.pickupLongitude,
-    note: 'Route starts at the incident pickup location.',
-  };
-}
+import { routeOrigin } from './routeOrigin.js';
 
 /** The optimizer takes at most 500 candidates: keep capable ones first, then the nearest. */
 function limitCandidates(all, codes, origin) {
@@ -68,16 +48,16 @@ export async function recommend(ctx, incidentId, { objective }) {
   const requests = groupByFacility(await receiving.listReceivingRequests(ctx.tenantId, { incidentId }));
 
   const runId = randomUUID();
-  const request = {
+  const request = await withRoadFigures({
     requestId: runId,
-    simulation: true, // no authorized routing provider exists (D8)
+    simulation: true, // synthetic data
     referenceTime: new Date().toISOString(),
     objective,
     origin: { latitude: origin.latitude, longitude: origin.longitude },
     requiredCapabilities: codes,
     statusFreshnessMinutes: env.STATUS_FRESHNESS_MINUTES,
     candidates: considered.map((f) => toCandidate(f, receivingStatusOf(requests.get(f.id) ?? []))),
-  };
+  });
   const started = Date.now();
   const result = await optimizer.evaluate(request);
   const durationMs = Date.now() - started;

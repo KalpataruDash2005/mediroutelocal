@@ -47,3 +47,9 @@ project brief. Where they conflict, the brief wins and the conflict is listed he
 **Road navigation and Vadodara (user request, 2026-12-28).** The driver page is a flat Leaflet map only; the drawn
 3D city was removed. The route comes from `GET /v1/incidents/:id/route`: the backend asks an OSRM server
 (`ROUTING_URL`), caches road answers in Redis for 10 minutes and falls back to a labelled straight line.  Demo data and map defaults are in Vadodara.
+
+**Road-based ranking (user request, 2026-12-28).** The backend measures road distance and time to every candidate
+with one OSRM table request and passes them to the optimizer (`road` per candidate plus `roadSource`; all or none).
+Hard constraints are unchanged. Without road figures the optimizer ranks by straight line. Ranking, confirmation and
+the driver route share one origin rule: the pickup, or the ambulance position recorded since the destination was
+first confirmed.

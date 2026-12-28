@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
 
 from app.models.domain import FreshnessState, Objective
 from app.schemas.common import CamelModel, Coordinates, RouteProviderInfo
@@ -33,6 +33,16 @@ class OperationalStatus(CamelModel):
     source: str = Field(max_length=200)
 
 
+class RoadFigures(CamelModel):
+    distance_meters: int = Field(ge=0)
+    duration_seconds: int = Field(ge=0)
+
+
+class RoadSource(CamelModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(min_length=1, max_length=300)
+
+
 class FacilityCandidate(CamelModel):
     facility_id: Identifier
     name: str = Field(min_length=1, max_length=300)
@@ -40,6 +50,7 @@ class FacilityCandidate(CamelModel):
     capabilities: list[Capability] = Field(max_length=MAX_CAPABILITIES_PER_FACILITY)
     operational_status: OperationalStatus | None = None
     receiving_status: ReceivingStatus = "none"
+    road: RoadFigures | None = None
 
     @field_validator("capabilities")
     @classmethod
@@ -58,6 +69,15 @@ class EvaluateRequest(CamelModel):
     required_capabilities: list[Code] = Field(min_length=1, max_length=MAX_REQUIRED_CAPABILITIES)
     status_freshness_minutes: int = Field(ge=1, le=10080)
     candidates: list[FacilityCandidate] = Field(max_length=MAX_CANDIDATES)
+    road_source: RoadSource | None = None
+
+    @model_validator(mode="after")
+    def all_or_no_road_figures(self) -> "EvaluateRequest":
+        # Road and straight-line figures are never compared with each other.
+        measured = sum(c.road is not None for c in self.candidates)
+        if measured != (len(self.candidates) if self.road_source else 0):
+            raise ValueError("road figures need roadSource and must cover every candidate")
+        return self
 
     @field_validator("required_capabilities")
     @classmethod

@@ -9,11 +9,11 @@ import {
 } from '../repositories/postgres/index.js';
 import { AppError, conflict, invalid, notFound, versionConflict } from '../utils/errors.js';
 import { record } from './auditService.js';
-import { toCandidate } from './candidates.js';
+import { toCandidate, withRoadFigures } from './candidates.js';
 import { eligibilityProblems } from './eligibility.js';
 import { assertActive, buildDetail, requireIncident } from './incidentService.js';
 import * as optimizer from './optimizerClient.js';
-import { routeOrigin } from './recommendationService.js';
+import { routeOrigin } from './routeOrigin.js';
 
 const NO_ROUTE = Object.freeze({
   distanceKm: null,
@@ -31,7 +31,7 @@ async function estimateRoute(ctx, incident, facilityId) {
   try {
     const referenceTime = new Date();
     const result = await optimizer.evaluate(
-      {
+      await withRoadFigures({
         requestId: ctx.requestId,
         simulation: true,
         referenceTime: referenceTime.toISOString(),
@@ -40,7 +40,7 @@ async function estimateRoute(ctx, incident, facilityId) {
         requiredCapabilities: codes,
         statusFreshnessMinutes: env.STATUS_FRESHNESS_MINUTES,
         candidates: [toCandidate(facility, 'accepted')],
-      },
+      }),
       { timeoutMs: 3000 },
     );
     const [entry] = result.ranked;

@@ -4,6 +4,7 @@ import { describeAvailability } from '../utils/availability.js';
 import { destinationStands } from '../utils/incident.js';
 import { can } from '../utils/roles.js';
 import { formatMeters, nextManeuver, pointAt } from './navigation.js';
+import { formatEta } from '../utils/format.js';
 
 const byId = (id) => document.getElementById(id);
 const text = (id, value) => {
@@ -79,7 +80,8 @@ function renderInstruction(state) {
   text('destination-name', incident.destinationFacility.name);
 
   const left = 1 - progress;
-  const eta = arrived ? 'Arrived' : `${Math.ceil(route.durationMinutes * left)} min`;
+  // Rounded the same way as the paramedic's figures.
+  const eta = arrived ? 'Arrived' : formatEta(Math.round(route.durationMinutes * left * 10) / 10);
   const speed = route.durationMinutes ? (route.distanceKm / route.durationMinutes) * 60 : 0;
   text('nav-distance', arrived ? '0 km' : `${(route.distanceKm * left).toFixed(1)} km`);
   text('nav-eta', eta);
