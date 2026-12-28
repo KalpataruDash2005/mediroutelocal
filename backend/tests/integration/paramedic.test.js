@@ -78,6 +78,11 @@ describe('recording a hospital answer', () => {
       200,
     );
     assert.equal(confirmed.status, 'destination_confirmed');
+    const route = expectStatus(await as(world.paramedic)('get', `/v1/incidents/${incident.id}/route`), 200);
+    assert.equal(route.source, 'straight_line'); // ROUTING_URL is off in tests
+    assert.equal(route.facilityId, confirmed.destinationFacility.id);
+    const open = await newIncident();
+    assert.equal((await as(world.paramedic)('get', `/v1/incidents/${open.id}/route`)).status, 409);
     const timeline = expectStatus(
       await as(world.paramedic)('get', `/v1/incidents/${incident.id}/timeline`),
       200,

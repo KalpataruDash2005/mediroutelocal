@@ -78,6 +78,7 @@ export async function setup({ overrides = {}, optimizer = true, rateLimits } = {
     MONGODB_DB: TEST_DB,
     REDIS_URL: redis.href,
     BCRYPT_ROUNDS: '4',
+    ROUTING_URL: 'off', // tests never call the internet
     COOKIE_SECURE: 'false',
     TRUST_PROXY: 'loopback', // the test client plays the reverse proxy to vary its address
     SESSION_MAX_HOURS: '24',

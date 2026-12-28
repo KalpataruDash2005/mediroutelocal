@@ -33,6 +33,8 @@ const schema = z.object({
   OPTIMIZATION_TOKEN: z.string().min(16, 'must be at least 16 characters'),
   // Address(es) of the reverse proxy whose X-Forwarded-For is believed. Unset: none.
   TRUST_PROXY: z.string().min(1).optional(),
+  // OSRM-compatible road routing server; `off` uses straight lines only.
+  ROUTING_URL: z.union([z.literal('off'), z.url()]).default('https://router.project-osrm.org'),
   SESSION_MAX_HOURS: positiveInt(24),
   STATUS_FRESHNESS_MINUTES: positiveInt(30),
   RECEIVING_REQUEST_TTL_MINUTES: positiveInt(15),

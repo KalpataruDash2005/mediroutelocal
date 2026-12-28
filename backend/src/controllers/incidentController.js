@@ -2,6 +2,7 @@ import * as destinationService from '../services/destinationService.js';
 import * as incidentService from '../services/incidentService.js';
 import * as receivingService from '../services/receivingService.js';
 import * as recommendationService from '../services/recommendationService.js';
+import * as routeService from '../services/routeService.js';
 import { ok } from '../utils/respond.js';
 
 /** Handler for `(context, incidentId, body)` services. */
@@ -25,6 +26,7 @@ export async function list(req, res) {
 }
 
 export const get = onIncident(incidentService.getIncident);
+export const route = onIncident(routeService.routeToDestination);
 export const timeline = onIncident(incidentService.timeline);
 export const assignAmbulance = onIncident(incidentService.assignAmbulance);
 export const setRequirements = onIncident(incidentService.setRequirements);

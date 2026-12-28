@@ -25,6 +25,7 @@ export function operationRoutes() {
   router.get('/incidents', guard('incident:read', incidents.list), controller.list);
   router.get('/incidents/:id', guard('incident:read', incidents.byId), controller.get);
   router.get('/incidents/:id/timeline', guard('incident:read', incidents.byId), controller.timeline);
+  router.get('/incidents/:id/route', guard('incident:read', incidents.byId), controller.route);
   router.patch(
     '/incidents/:id/ambulance',
     guard('incident:manage', incidents.ambulance),
