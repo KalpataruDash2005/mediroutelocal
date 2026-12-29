@@ -16,6 +16,22 @@ export async function addSample(edgeIds, tripId, { kph, simulated }, now = Date.
   await multi.exec();
 }
 
+const shapeKey = (edgeId) => `nav:shape:${edgeId}`;
+const SHAPE_TTL_SECONDS = 60 * 60; // longer than a sample: a standing vehicle is not matched again
+
+/** Where an edge lies, for drawing it. A trip may cover only part of it: the longest part seen is kept. */
+export async function saveShape({ id, path, normalKph }) {
+  if (path.length < 2) return;
+  const known = await getShape(id);
+  const longest = known && known.path.length > path.length ? known.path : path;
+  await getRedis().set(shapeKey(id), JSON.stringify({ path: longest, normalKph }), 'EX', SHAPE_TTL_SECONDS);
+}
+
+export async function getShape(edgeId) {
+  const value = await getRedis().get(shapeKey(edgeId));
+  return value && JSON.parse(value);
+}
+
 export async function getSamples(edgeId, now = Date.now()) {
   const values = await getRedis().hvals(keyFor(edgeId));
   return values

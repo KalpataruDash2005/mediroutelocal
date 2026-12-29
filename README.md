@@ -16,7 +16,8 @@ through an API; the included driver app shows what they can build with it.
 
 ## What it does
 
-- **Driver app:** search hospitals, turn-by-turn route from the device's GPS, rerouting, block reports.
+- **Driver app:** search hospitals, turn-by-turn route from the device's GPS, a map that turns with you, live
+  traffic in green, orange and red, rerouting, block reports.
 - **Vehicles:** car, two-wheeler, ambulance, truck, bus, with optional height, width, length and weight.
 - **Traffic:** from positions sent by vehicles on the service. A road needs two different vehicles before its
   speed counts; elsewhere normal road speeds apply.

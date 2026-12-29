@@ -29,6 +29,7 @@ export function navigationRoutes(limits) {
   );
   handle('post', '/trips/:id/end', schemas.byId, (_id, { params }, client) => trips.endTrip(client, params.id));
   handle('post', '/reports', schemas.report, (client, { body }) => trips.addReport(client, body), 201);
+  handle('get', '/traffic', schemas.reportArea, (_client, { query }) => trips.listTraffic(query));
   handle('get', '/reports', schemas.reportArea, (_client, { query }) => trips.listReports(query));
   handle('delete', '/reports/:id', schemas.byId, (client, { params }) => trips.removeReport(client, params.id));
   return router;

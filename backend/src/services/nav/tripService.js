@@ -87,13 +87,13 @@ async function learnSpeed(trip, last, position, simulated) {
   const kph = position.speedKph ?? (moved / seconds) * 3.6;
   if (kph > SAMPLE_MAX_KPH) return [];
   // Too little movement to match a road: a stopped vehicle is still on the one it was last on.
-  const edges = moved > 10 ? await router.matchEdges(last, position) : (last.edges ?? []);
+  const segments = moved > 10 ? await router.matchEdges(last, position) : (last.edges ?? []).map((id) => ({ id }));
   try {
-    await traffic.recordSpeed(edges, trip.id, { kph: Math.max(kph, 2), simulated });
+    await traffic.recordSpeed(segments, trip.id, { kph: Math.max(kph, 2), simulated });
   } catch (error) {
     logger.warn('speed sample not recorded', { error: error.message });
   }
-  return edges;
+  return segments.map((segment) => segment.id);
 }
 
 export async function addPosition({ id: clientId, simulated }, tripId, input) {
@@ -179,6 +179,8 @@ export async function endTrip({ id: clientId, simulated }, tripId) {
 }
 
 export const addReport = (clientId, report) => navigation.insertReport({ ...report, clientId });
+
+export const listTraffic = (area) => traffic.roads(area);
 
 export const listReports = (area) => navigation.listActiveReports(area);
 

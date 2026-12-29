@@ -17,6 +17,7 @@ or 3.5 t are routed as heavy vehicles.
 | `POST /trips/:id/positions` | `latitude`, `longitude`, `accuracy?` (m), `speedKph?` | the trip plus `offRoute`, `changed` |
 | `POST /trips/:id/accept` | `offerId` | the trip with the offered route |
 | `POST /trips/:id/end` | | `status: "ended"` |
+| `GET /traffic?south&north&west&east` | | roads with a live speed: `path`, `kph`, `level` (`free`, `slow`, `heavy`), `simulated` |
 | `POST /reports` | `latitude`, `longitude`, `type` (`road_blocked`, `accident`, `flooded`), `minutes?` (default 60) | `201`: report |
 | `GET /reports?south&north&west&east` | | active reports |
 | `DELETE /reports/:id` | | withdraws your own report |

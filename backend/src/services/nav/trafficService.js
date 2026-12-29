@@ -3,7 +3,7 @@ import * as samples from '../../repositories/redis/traffic.js';
 import { logger } from '../../utils/logger.js';
 import { openTrafficTar } from './trafficTar.js';
 
-const live = new Map(); // edges carrying one of our speeds -> whether any of it is simulated
+const live = new Map(); // edges carrying one of our speeds -> {kph, simulated}
 let tar;
 
 function file() {
@@ -33,14 +33,16 @@ async function apply(edgeId) {
   const values = await samples.getSamples(edgeId);
   const kph = edgeSpeed(values.map((value) => value.kph));
   if (kph !== null) {
-    if (file()?.write(edgeId, kph)) live.set(String(edgeId), values.some((value) => value.simulated));
+    if (file()?.write(edgeId, kph)) live.set(String(edgeId), { kph, simulated: values.some((value) => value.simulated) });
   } else if (live.delete(String(edgeId))) {
     file()?.write(edgeId, null);
   }
   if (!values.length) await samples.forgetEdge(edgeId);
 }
 
-export async function recordSpeed(edgeIds, tripId, { kph, simulated }) {
+export async function recordSpeed(segments, tripId, { kph, simulated }) {
+  for (const segment of segments) if (segment.path) await samples.saveShape(segment);
+  const edgeIds = segments.map((segment) => segment.id);
   await samples.addSample(edgeIds, tripId, { kph: Math.round(kph), simulated });
   for (const edgeId of edgeIds) await apply(edgeId);
 }
@@ -67,5 +69,23 @@ export async function reset() {
 export const status = () => ({
   enabled: Boolean(file()),
   liveRoadSegments: live.size,
-  simulatedRoadSegments: [...live.values()].filter(Boolean).length,
+  simulatedRoadSegments: [...live.values()].filter((road) => road.simulated).length,
 });
+
+/** How slow a road is compared with its normal speed. */
+export function levelOf(kph, normalKph) {
+  const share = kph / normalKph;
+  return share < 0.4 ? 'heavy' : share < 0.7 ? 'slow' : 'free';
+}
+
+/** Roads with a live speed inside the area, for drawing on a map. */
+export async function roads({ south, north, west, east }, limit = 1000) {
+  const found = [];
+  for (const [edgeId, { kph, simulated }] of live) {
+    if (found.length >= limit) break;
+    const shape = await samples.getShape(edgeId);
+    if (!shape?.path.some(([lat, lng]) => lat >= south && lat <= north && lng >= west && lng <= east)) continue;
+    found.push({ path: shape.path, kph, level: levelOf(kph, shape.normalKph), simulated });
+  }
+  return found;
+}

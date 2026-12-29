@@ -81,15 +81,20 @@ export async function reachable() {
   }
 }
 
-/** Ids of the road edges between two positions, or `[]` where they cannot be matched. */
+/** The road edges between two positions (id, shape, normal speed), or `[]` where they cannot be matched. */
 export async function matchEdges(from, to) {
   try {
-    const { edges } = await call('trace_attributes', {
+    const { edges, shape } = await call('trace_attributes', {
       shape: [at(from), at(to)],
       costing: 'auto',
       shape_match: 'map_snap',
     });
-    return edges.map((edge) => edge.id);
+    const points = shape ? decodePolyline(shape) : [];
+    return edges.map((edge) => ({
+      id: edge.id,
+      normalKph: edge.speed,
+      path: points.slice(edge.begin_shape_index, edge.end_shape_index + 1),
+    }));
   } catch {
     return [];
   }

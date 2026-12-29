@@ -10,6 +10,8 @@ import { formatMeters, measure, nextManeuver, pointAt, snap } from './navigation
 const ARRIVED_KM = 0.08;
 const KEEP_CURRENT_MS = 2 * 60_000; // after "Keep current", no further faster-route offers for a while
 const REPORTS_EVERY_MS = 30_000;
+const TRAFFIC_EVERY_MS = 10_000;
+const HEADING_MPS = 1.5; // slower than this, the phone's own heading is noise
 const LIST_MOVED_KM = 0.5;
 const HOME = { latitude: 22.3072, longitude: 73.1812 };
 const VEHICLE_NAMES = {
@@ -54,6 +56,9 @@ const state = {
   keepUntil: 0,
   reports: [],
   reportsAt: 0,
+  roads: [],
+  roadsAt: 0,
+  heading: 0,
   listedFrom: null
 };
 const api = createApi(() => state.key);
@@ -289,6 +294,17 @@ async function loadReports() {
   }
 }
 
+async function loadTraffic() {
+  state.roadsAt = Date.now();
+  if (!state.key) return;
+  try {
+    state.roads = await api('GET', `/traffic?${new URLSearchParams(map.bounds())}`);
+    render();
+  } catch (error) {
+    if (error.status !== 401) state.online = error.status !== 0;
+  }
+}
+
 async function report(type) {
   const { fix } = state;
   if (!usable(fix) || isStale(fix)) return toast('Start GPS to report where you are.');
@@ -424,9 +440,10 @@ function renderMap() {
   const { trip, path, fix, hospital, progress, offRoute } = state;
   let position = null;
   if (fix) {
-    const onRoute = path && !offRoute;
-    const heading = fix.heading ?? (onRoute ? pointAt(path, progress).heading : 0);
-    position = { ...fix, heading, next: state.next };
+    // Direction of travel: the phone's while moving, else the road's, else the last one known.
+    if (fix.heading !== null && fix.speed > HEADING_MPS) state.heading = fix.heading;
+    else if (path && !offRoute) state.heading = pointAt(path, progress).heading;
+    position = { ...fix, heading: state.heading, next: state.next };
   } else if (path) {
     position = pointAt(path, 0);
   }
@@ -438,7 +455,8 @@ function renderMap() {
     driving: Boolean(fix),
     hospital: trip ? hospital : null,
     offer: visibleOffer()?.route.geometry,
-    reports: state.reports
+    reports: state.reports,
+    roads: state.roads
   });
 }
 
@@ -522,6 +540,7 @@ function wire() {
   setInterval(() => {
     sendPosition();
     if (Date.now() - state.reportsAt >= REPORTS_EVERY_MS) loadReports();
+    if (Date.now() - state.roadsAt >= TRAFFIC_EVERY_MS) loadTraffic();
     render();
   }, 1000);
 }

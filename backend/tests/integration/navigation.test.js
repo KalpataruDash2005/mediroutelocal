@@ -37,7 +37,10 @@ const fake = createServer((req, res) => {
   req.on('data', (chunk) => (raw += chunk));
   req.on('end', () => {
     const body = JSON.parse(raw);
-    if (body.shape) return res.end(JSON.stringify({ edges: [{ id: 5 }] }));
+    if (body.shape) return res.end(JSON.stringify({
+      shape: encode([[22.3, 73.175], [22.3, 73.18]]),
+      edges: [{ id: 5, speed: 40, begin_shape_index: 0, end_shape_index: 1 }],
+    }));
     world.requests.push(body);
     const from = body.locations[0];
     const to = body.locations.at(-1);
@@ -214,6 +217,9 @@ describe('routing API', () => {
       );
     }
     assert.equal(update.traffic.simulatedRoadSegments, 1);
+    const roads = expectStatus(await as('get', '/traffic?south=22&north=23&west=73&east=74'), 200);
+    assert.deepEqual(roads, [{ path: [[22.3, 73.175], [22.3, 73.18]], kph: 5, level: 'heavy', simulated: true }]);
+    assert.deepEqual(expectStatus(await as('get', '/traffic?south=10&north=11&west=73&east=74'), 200), []);
     for (const trip of trips) expectStatus(await sim('post', `/trips/${trip.tripId}/end`), 200);
     const after = await start();
     assert.equal(after.traffic.simulatedRoadSegments, 0);
