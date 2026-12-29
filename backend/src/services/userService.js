@@ -64,6 +64,26 @@ export async function inviteUser(ctx, input) {
   }
 }
 
+/** A new one-time link for someone whose invitation was lost or has expired. */
+export async function reinviteUser(ctx, userId) {
+  const inviteToken = randomToken();
+  const updated = await withTransaction(async (db) => {
+    const user = await users.findUserById(ctx.tenantId, userId, { lock: 'update' }, db);
+    if (!user) throw notFound('User');
+    if (user.status !== 'invited') throw conflict('This user has no pending invitation.');
+    const result = await users.replaceInvite(
+      ctx.tenantId,
+      userId,
+      hashToken(inviteToken),
+      new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000),
+      db,
+    );
+    await record(ctx, 'user.reinvited', { targetType: 'user', targetId: userId }, db);
+    return result;
+  });
+  return { user: await presentUser(updated), inviteToken };
+}
+
 export async function updateUser(ctx, userId, patch) {
   const updated = await withTransaction(async (db) => {
     const user = await users.findUserById(ctx.tenantId, userId, { lock: 'update' }, db);

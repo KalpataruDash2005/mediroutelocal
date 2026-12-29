@@ -143,6 +143,14 @@
             </div>
             <input type="checkbox" checked disabled aria-label="Stale hospital flag (always on)" class="rounded border-border-strong text-primary focus:ring-primary w-5 h-5">
           </div>
+          <form id="control-phone-form" class="p-4 rounded border border-border bg-surface-subtle flex flex-col gap-2 md:col-span-2">
+            <label for="control-phone" class="text-title-sm text-text-main">Control phone number</label>
+            <p class="text-body-sm text-text-secondary">Drivers see it as the Call control link.</p>
+            <div class="flex gap-2">
+              <input id="control-phone" type="tel" maxlength="30" class="flex-1 rounded border border-border-strong bg-surface px-3 py-2 text-body-sm text-text-main">
+              <button type="submit" class="px-3.5 py-2 rounded text-title-sm bg-primary text-on-primary">Save</button>
+            </div>
+          </form>
         </div>
       </section>
     </main>

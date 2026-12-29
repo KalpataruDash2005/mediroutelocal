@@ -29,7 +29,14 @@ export const capabilities = {
   params: idParams,
   body: z.strictObject({
     capabilities: z
-      .array(z.strictObject({ code: text(100), status: z.enum(CAPABILITY_STATUSES) }))
+      .array(
+        z.strictObject({
+          code: text(100),
+          status: z.enum(CAPABILITY_STATUSES),
+          // What the sender last saw (null: nothing recorded). Rejected if it has changed since.
+          expectedUpdatedAt: z.iso.datetime({ offset: true }).nullable().optional(),
+        }),
+      )
       .min(1)
       .max(100)
       .refine((list) => new Set(list.map((c) => c.code)).size === list.length, 'Codes must be unique.'),

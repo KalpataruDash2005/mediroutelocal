@@ -36,6 +36,9 @@ export const sendReceivingRequests = onIncident(receivingService.sendRequests, 2
 export const confirmDestination = onIncident(destinationService.confirmDestination);
 export const arrival = onIncident(incidentService.recordArrival);
 export const handover = onIncident(incidentService.recordHandover);
+export const patientOnBoard = onIncident(incidentService.recordPatientOnBoard);
+export const revertArrival = onIncident(incidentService.revertArrival);
+export const acknowledgeDriverReports = onIncident(incidentService.acknowledgeDriverReports);
 export const cancel = onIncident(incidentService.cancelIncident);
 export const driverReport = onIncident(incidentService.recordDriverReport);
 

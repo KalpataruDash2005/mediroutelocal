@@ -8,41 +8,63 @@ export function createActions({ state, feedback, reload }) {
       await post(paths.driverReports(state.incident.id), { type });
       feedback(done);
     } catch (error) {
-      feedback(error.message);
+      feedback(`Not sent: ${error.message} Use radio or phone.`);
     }
   }
 
+  /** A version-checked step on the mission, confirmed by the driver first. */
+  async function progress(path, dialog, done) {
+    const { incident } = state;
+    const answer = await confirmDialog({ confirmLabel: dialog.title, ...dialog });
+    if (!answer) return;
+    try {
+      await post(path(incident.id), {
+        expectedVersion: incident.version,
+        ...(answer.reason && { reason: answer.reason })
+      });
+      feedback(done);
+    } catch (error) {
+      feedback(error.message);
+    }
+    await reload();
+  }
+
   return {
-    obstruction: () => report('obstruction', 'Obstruction recorded in the incident timeline.'),
+    obstruction: () => report('obstruction', 'Control has been alerted about the obstruction.'),
     contact: () =>
       report(
         'contact_request',
-        'Contact request recorded in the incident timeline. No call is placed: use radio or phone.'
+        state.controlPhone
+          ? 'Control has been alerted. No call is placed: use Call control, radio or phone.'
+          : 'Control has been alerted. No control number is set: use radio or phone.'
       ),
 
-    /** Discards the route so it is rebuilt from the latest server position. */
-    async recalculate() {
-      state.trip = null;
-      await reload();
-      feedback('Route recalculated.');
-    },
+    onBoard: () =>
+      progress(
+        paths.patientOnBoard,
+        { title: 'Patient on board', message: 'Record that the patient is in the ambulance?' },
+        'Patient on board recorded.'
+      ),
 
-    async arrive() {
-      const { incident } = state;
-      const name = incident.destinationFacility.name;
-      const answer = await confirmDialog({
-        title: 'Confirm arrival',
-        message: `Record arrival at ${name}?`,
-        confirmLabel: 'Confirm arrival'
-      });
-      if (!answer) return;
-      try {
-        await post(paths.arrival(incident.id), { expectedVersion: incident.version });
-        feedback(`Arrival at ${name} recorded.`);
-      } catch (error) {
-        feedback(error.message);
+    arrive() {
+      const name = state.incident.destinationFacility.name;
+      if (state.incident.status === 'arrived') {
+        return progress(
+          paths.revertArrival,
+          {
+            title: 'Undo arrival',
+            message: `Undo the arrival at ${name}?`,
+            reasonLabel: 'Reason',
+            reasonRequired: true
+          },
+          'Arrival undone.'
+        );
       }
-      await reload();
+      return progress(
+        paths.arrival,
+        { title: 'Confirm arrival', message: `Record arrival at ${name}?` },
+        `Arrival at ${name} recorded.`
+      );
     }
   };
 }

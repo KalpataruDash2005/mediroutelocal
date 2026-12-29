@@ -8,7 +8,11 @@ import {
   receiving,
   reference,
 } from '../repositories/postgres/index.js';
-import { ACTIVE_INCIDENT_STATUSES, DETAIL_VIEW_AUDIT_WINDOW_MS } from '../constants/index.js';
+import {
+  ACTIVE_INCIDENT_STATUSES,
+  DETAIL_VIEW_AUDIT_WINDOW_MS,
+  POSITION_MAX_AGE_MS,
+} from '../constants/index.js';
 import { CLOSED_INCIDENT_STATUSES } from '../models/constants.js';
 import { conflict, invalid, notFound, versionConflict } from '../utils/errors.js';
 import { presentEvent, record } from './auditService.js';
@@ -44,7 +48,8 @@ export async function buildDetail(ctx, incidentId) {
   const ambulance = incident.ambulanceId
     ? await ambulances.findAmbulanceById(tenantId, incident.ambulanceId)
     : null;
-  const alerts = alertsOf({ incident, facility, requirements, requests });
+  const reports = await audit.listOpenDriverReports(tenantId, incidentId);
+  const alerts = alertsOf({ incident, facility, requirements, requests, reports });
   return {
     ...presentSummary(incident, alerts),
     requirements: requirements.map(({ code, label }) => ({ code, label })),
@@ -66,6 +71,10 @@ export async function buildDetail(ctx, incidentId) {
     ambulanceLocation: ambulance?.location ?? null,
     alerts,
     arrivedAt: incident.arrivedAt,
+    patientOnBoardAt: incident.patientOnBoardAt,
+    ambulancePositionStale: ambulance?.location
+      ? Date.now() - ambulance.location.recordedAt.getTime() > POSITION_MAX_AGE_MS
+      : false,
     handoverCompletedAt: incident.handoverCompletedAt,
   };
 }
@@ -159,7 +168,14 @@ export async function assignAmbulance(ctx, incidentId, { ambulanceId }) {
     const claim = await lockAmbulance(ctx, ambulanceId, db);
     await claim();
     await releaseAmbulance(ctx, incident.ambulanceId, db);
-    await incidents.updateIncident(ctx.tenantId, incidentId, { ambulanceId }, undefined, db);
+    // A replacement ambulance does not have the patient yet.
+    await incidents.updateIncident(
+      ctx.tenantId,
+      incidentId,
+      { ambulanceId, patientOnBoardAt: null },
+      undefined,
+      db,
+    );
     await record(
       ctx,
       'incident.ambulance_assigned',
@@ -251,7 +267,7 @@ export async function setRequirements(ctx, incidentId, { capabilityCodes }) {
 async function transition(
   ctx,
   incidentId,
-  { expectedVersion, from, patch, action, reason, keepDestination },
+  { expectedVersion, from, patch, action, reason, keepDestination, keepRequests },
 ) {
   await withTransaction(async (db) => {
     const incident = await requireIncident(ctx, incidentId, { lock: 'update' }, db);
@@ -260,12 +276,14 @@ async function transition(
       throw conflict(`This is not possible while the incident is ${incident.status}.`);
     }
     await incidents.updateIncident(ctx.tenantId, incidentId, patch, { expectedVersion }, db);
-    const cancelled = await receiving.cancelOpenReceivingRequests(
-      ctx.tenantId,
-      incidentId,
-      { exceptFacilityId: keepDestination ? incident.selectedFacilityId : undefined },
-      db,
-    );
+    const cancelled = keepRequests
+      ? []
+      : await receiving.cancelOpenReceivingRequests(
+          ctx.tenantId,
+          incidentId,
+          { exceptFacilityId: keepDestination ? incident.selectedFacilityId : undefined },
+          db,
+        );
     if (patch.closedAt) await releaseAmbulance(ctx, incident.ambulanceId, db);
     await record(
       ctx,
@@ -292,6 +310,27 @@ export const recordArrival = (ctx, incidentId, { expectedVersion }) =>
     keepDestination: true,
   });
 
+/** The patient is in the ambulance: from now on the route leads to the hospital. */
+export const recordPatientOnBoard = (ctx, incidentId, { expectedVersion }) =>
+  transition(ctx, incidentId, {
+    expectedVersion,
+    from: ACTIVE_INCIDENT_STATUSES,
+    patch: { patientOnBoardAt: new Date() },
+    action: 'incident.patient_on_board',
+    keepRequests: true,
+  });
+
+/** Undoes an arrival recorded by mistake, or a patient turned away at the door. */
+export const revertArrival = (ctx, incidentId, { expectedVersion, reason }) =>
+  transition(ctx, incidentId, {
+    expectedVersion,
+    from: ['arrived'],
+    patch: { status: 'destination_confirmed', arrivedAt: null },
+    action: 'incident.arrival_reverted',
+    reason,
+    keepRequests: true,
+  });
+
 export const recordHandover = (ctx, incidentId, { expectedVersion, note }) =>
   transition(ctx, incidentId, {
     expectedVersion,
@@ -311,7 +350,7 @@ export const cancelIncident = (ctx, incidentId, { expectedVersion, reason }) =>
     reason,
   });
 
-/** Recorded in the incident history only: no integration exists to transmit it anywhere. */
+/** Raises an alert on the incident until acknowledged. No integration exists to transmit it. */
 export async function recordDriverReport(ctx, incidentId, { type, note }) {
   await withTransaction(async (db) => {
     const incident = await requireIncident(ctx, incidentId, { lock: 'share' }, db);
@@ -326,6 +365,19 @@ export async function recordDriverReport(ctx, incidentId, { type, note }) {
     );
   });
   return { recorded: true };
+}
+
+export async function acknowledgeDriverReports(ctx, incidentId) {
+  await withTransaction(async (db) => {
+    await requireIncident(ctx, incidentId, { lock: 'share' }, db);
+    await record(
+      ctx,
+      'incident.driver_reports_acknowledged',
+      { incidentId, targetType: 'incident', targetId: incidentId },
+      db,
+    );
+  });
+  return buildDetail(ctx, incidentId);
 }
 
 export async function timeline(ctx, incidentId) {

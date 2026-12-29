@@ -1,10 +1,15 @@
 // Hard safety rules, checked by the backend whatever the optimizer says.
 
-/** A decline or withdrawal outlasts later rows; otherwise the status of the newest request. */
+const ANSWERED_OR_OPEN = new Set(['pending', 'accepted', 'declined', 'withdrawn']);
+
+/**
+ * A decline or withdrawal outlasts expired and cancelled rows. Only a newer request, which needs a
+ * written reason to send, supersedes it.
+ */
 export function receivingStatusOf(requests) {
-  const refused = requests.find((r) => r.status === 'declined' || r.status === 'withdrawn');
-  if (refused) return refused.status;
-  return requests[0]?.status ?? 'none'; // repository order: newest first
+  // Repository order: newest first.
+  const decisive = requests.find((r) => ANSWERED_OR_OPEN.has(r.status));
+  return decisive?.status ?? requests[0]?.status ?? 'none';
 }
 
 /** Empty array means eligible. `requests` are this incident's requests to this facility. */

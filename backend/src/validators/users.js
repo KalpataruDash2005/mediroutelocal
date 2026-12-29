@@ -12,6 +12,8 @@ export const invite = {
   }),
 };
 
+export const byId = { params: idParams };
+
 export const update = {
   params: idParams,
   body: atLeastOne(
@@ -25,7 +27,18 @@ export const update = {
 };
 
 export const updateTenant = {
-  body: atLeastOne(z.strictObject({ name: text(200).optional(), region: text(200).optional() })),
+  body: atLeastOne(
+    z.strictObject({
+      name: text(200).optional(),
+      region: text(200).optional(),
+      controlPhone: z
+        .string()
+        .trim()
+        .regex(/^\+?[0-9 ()-]{3,30}$/, 'Use digits, spaces, brackets or dashes.')
+        .nullable()
+        .optional(),
+    }),
+  ),
 };
 
 export const auditQuery = {

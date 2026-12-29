@@ -12,8 +12,9 @@ import {
   runAction,
   select
 } from '../ui/components.js';
+import { confirmDialog } from '../ui/dialog.js';
 import { formatTime, humanize } from '../utils/format.js';
-import { isClosed } from '../utils/incident.js';
+import { canEditIncident, isClosed } from '../utils/incident.js';
 import { can } from '../utils/roles.js';
 
 const TONE = { accepted: 'good', pending: 'warn', declined: 'bad', withdrawn: 'bad' };
@@ -30,7 +31,7 @@ const responseLine = (response) =>
   );
 
 /** Records the answer a hospital gave by phone, radio or in person. */
-function recordForm(request, reload) {
+function recordForm(request, reconfirm, reload) {
   const key = (name) => `${name}-${request.id}`;
   const decisions =
     request.status === 'pending'
@@ -38,7 +39,10 @@ function recordForm(request, reload) {
           ['accept', 'Hospital accepts'],
           ['decline', 'Hospital declines']
         ]
-      : [['withdraw', 'Hospital withdraws acceptance']];
+      : [
+          ...(reconfirm ? [['accept', 'Hospital confirms again']] : []),
+          ['withdraw', 'Hospital withdraws acceptance']
+        ];
   const decision = select({ 'data-key': key('decision') }, decisions);
   const responder = h('input', {
     class: INPUT,
@@ -88,7 +92,46 @@ function recordForm(request, reload) {
   );
 }
 
+/** A refusal can be asked about again, with a written reason; the old answer stays on record. */
+function askAgain(incident, request, reload) {
+  const slot = errorSlot(`again-${request.id}`);
+  return [
+    button(
+      `Ask ${request.facility.name} again`,
+      async (event) => {
+        const trigger = event.currentTarget;
+        const answer = await confirmDialog({
+          title: 'Ask again',
+          message: `${request.facility.name} will have to accept again.`,
+          confirmLabel: 'Send request',
+          reasonLabel: 'Reason for asking again',
+          reasonRequired: true
+        });
+        if (!answer) return;
+        await runAction(trigger, slot, async () => {
+          await post(paths.receivingRequests(incident.id), {
+            facilityIds: [request.facility.id],
+            reaskReason: answer.reason
+          });
+          await reload();
+        });
+      },
+      { variant: 'link' }
+    ),
+    slot
+  ];
+}
+
 export function renderRequests({ incident, user, reload }, card) {
+  const changed = incident.alerts.some((a) => a.code === 'REQUIREMENTS_CHANGED');
+  const canAsk = canEditIncident(incident.status) && can(user, 'receiving:request');
+  // Newest first: only the latest request to a hospital can be asked about again.
+  const latest = new Set(
+    incident.receivingRequests
+      .filter((r) => ['pending', 'accepted', 'declined', 'withdrawn'].includes(r.status))
+      .filter((r, i, all) => all.findIndex((o) => o.facility.id === r.facility.id) === i)
+      .map((r) => r.id)
+  );
   const canRecord = can(user, 'receiving:record') && !isClosed(incident.status);
   return card(
     'Receiving requests',
@@ -109,7 +152,13 @@ export function renderRequests({ incident, user, reload }, card) {
           `Sent ${formatTime(request.requestedAt)} · expires ${formatTime(request.expiresAt)}`
         ),
         request.responses.map(responseLine),
-        canRecord && ['pending', 'accepted'].includes(request.status) && recordForm(request, reload)
+        canRecord &&
+          ['pending', 'accepted'].includes(request.status) &&
+          recordForm(request, changed && request.facility.id === incident.destination?.id, reload),
+        canAsk &&
+          latest.has(request.id) &&
+          ['declined', 'withdrawn'].includes(request.status) &&
+          askAgain(incident, request, reload)
       )
     )
   );

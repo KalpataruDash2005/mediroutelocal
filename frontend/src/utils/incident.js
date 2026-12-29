@@ -16,6 +16,9 @@ export const hasOpenRequest = (incident, facilityId) =>
       request.facility.id === facilityId && ['pending', 'accepted'].includes(request.status)
   );
 
+/** A message from the driver, which says nothing about the destination itself. */
+export const isDriverAlert = (alert) => Boolean(alert.code?.startsWith('DRIVER_'));
+
 /**
  * A destination counts as confirmed only while the hospital's acceptance stands and no alert is
  * raised. The incident status alone is not enough: it stays `destination_confirmed` after the
@@ -23,15 +26,15 @@ export const hasOpenRequest = (incident, facilityId) =>
  */
 export function destinationStands(incident) {
   const id = incident?.destination?.id;
-  if (!id || incident.alerts.length) return false;
+  if (!id || incident.alerts.some((alert) => !isDriverAlert(alert))) return false;
   return incident.receivingRequests.some(
     (request) => request.facility.id === id && request.status === 'accepted'
   );
 }
 
-/** Status text for a full incident, or a list summary (which only has `hasAlert`). */
+/** Status text for a full incident, or a list summary (which has no `alerts`). */
 export function statusLabel(incident) {
   if (incident.status !== 'destination_confirmed') return null;
-  const stands = incident.alerts ? destinationStands(incident) : !incident.hasAlert;
+  const stands = incident.alerts ? destinationStands(incident) : !incident.destinationAtRisk;
   return stands ? null : 'Destination NOT confirmed: review alert';
 }

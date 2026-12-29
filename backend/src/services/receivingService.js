@@ -9,7 +9,7 @@ import { expireDueRequests } from './expiryService.js';
 import { assertActive, buildDetail, requireIncident } from './incidentService.js';
 import { presentRequest } from './presenters.js';
 
-export async function sendRequests(ctx, incidentId, { facilityIds }) {
+export async function sendRequests(ctx, incidentId, { facilityIds, reaskReason }) {
   await requireIncident(ctx, incidentId);
   await expireDueRequests({ tenantId: ctx.tenantId });
   await withTransaction(async (db) => {
@@ -25,7 +25,9 @@ export async function sendRequests(ctx, incidentId, { facilityIds }) {
       const facility = await facilities.findFacilityById(ctx.tenantId, facilityId, { lock: 'share' }, db);
       if (!facility) throw notFound('Facility');
       const own = history.filter((r) => r.facilityId === facilityId);
-      const reasons = eligibilityProblems(facility, codes, own);
+      let reasons = eligibilityProblems(facility, codes, own);
+      // A hospital that refused may be asked again, with a reason; it has to accept again.
+      if (reaskReason) reasons = reasons.filter((r) => r.code !== 'DECLINED' && r.code !== 'WITHDRAWN');
       if (reasons.length) rejected.push({ facilityId, name: facility.name, reasons });
       else eligible.push(facility);
     }
@@ -52,6 +54,7 @@ export async function sendRequests(ctx, incidentId, { facilityIds }) {
           incidentId,
           targetType: 'receiving_request',
           targetId: request.id,
+          reason: reaskReason,
           details: { facilityId: facility.id },
         },
         db,
@@ -104,13 +107,20 @@ export async function respond(ctx, { receivingRequestId, decision, reason, respo
     // Lock order: incident first, then the request.
     const incident = await incidents.findIncidentById(ctx.tenantId, found.incidentId, { lock: 'update' }, db);
     assertActive(incident);
-    const { from, to } = TRANSITIONS[decision];
+    const transition = TRANSITIONS[decision];
+    const { to } = transition;
+    let { from } = transition;
     const current = await receiving.findReceivingRequestById(
       ctx.tenantId,
       receivingRequestId,
       { lock: 'update' },
       db,
     );
+    // An acceptance can be given again when the requirements changed after it.
+    if (decision === 'accept' && current.status === 'accepted') {
+      const requirements = await incidents.listRequirements(ctx.tenantId, incident.id, db);
+      if (requirements.some((r) => r.enteredAt > current.respondedAt)) from = 'accepted';
+    }
     if (current.status !== from || (from === 'pending' && current.expiresAt <= new Date())) {
       const state = current.status === from ? 'expired' : current.status;
       throw conflict(`The request is ${state}; it cannot be ${to}.`);

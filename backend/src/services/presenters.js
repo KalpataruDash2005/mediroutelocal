@@ -30,5 +30,7 @@ export function presentSummary(incident, alerts = []) {
     version: incident.version,
     isSynthetic: incident.isSynthetic,
     hasAlert: alerts.length > 0,
+    // Driver reports are alerts too, but say nothing about whether the destination still stands.
+    destinationAtRisk: alerts.some((a) => !a.code.startsWith('DRIVER_')),
   };
 }

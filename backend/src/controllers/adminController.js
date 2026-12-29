@@ -11,6 +11,10 @@ export async function inviteUser(req, res) {
   ok(res, await userService.inviteUser(req.context, req.validated.body), 201);
 }
 
+export async function reinviteUser(req, res) {
+  ok(res, await userService.reinviteUser(req.context, req.validated.params.id));
+}
+
 export async function updateUser(req, res) {
   ok(res, await userService.updateUser(req.context, req.validated.params.id, req.validated.body));
 }

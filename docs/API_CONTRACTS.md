@@ -70,7 +70,8 @@ Other roles remain valid in the API but have no screen.
 - GET /v1/users -> User[]
 - POST /v1/users/invite {email, fullName, role, facilityId?, ambulanceId?} -> {user, inviteToken} (201). facilityId required for hospital_operator, ambulanceId for ambulance_operator.
 - PATCH /v1/users/:id {status?: active or disabled, role?, facilityId?, ambulanceId?} -> User (cannot disable or demote yourself; revokes sessions; changing to hospital_operator / ambulance_operator requires the matching link)
-- GET /v1/tenant, PATCH /v1/tenant {name?, region?}
+- GET /v1/tenant, PATCH /v1/tenant {name?, region?, controlPhone?|null}
+- POST /v1/users/:id/reinvite -> {user, inviteToken} (`user:manage`; only while the invitation is pending; the old link stops working)
 
 ## Facilities (/v1/medical)
 - GET /capabilities -> [{code,label}]
@@ -78,7 +79,7 @@ Other roles remain valid in the API but have no screen.
 - GET /facilities/:id -> Facility
 - POST /facilities {name, latitude, longitude, address, contactName, contactPhone, dataOwner} -> Facility (201)
 - PATCH /facilities/:id (same fields optional, isActive) -> Facility
-- PUT /facilities/:id/capabilities {capabilities:[{code, status}], source} -> Facility
+- PUT /facilities/:id/capabilities {capabilities:[{code, status, expectedUpdatedAt?}], source} -> Facility. With expectedUpdatedAt (null: nothing recorded), 409 if that capability has been reported since.
 - POST /facilities/:id/status {status, source, note?} -> Facility (201)
 - GET /facilities/:id/status-history -> [{id,status,source,note,reportedBy:{id,fullName},reportedAt}]
 - GET /facilities/:id/profile -> {attributes, equipment, notes, updatedAt}
@@ -102,12 +103,16 @@ source|null, reportedAt|null, ageMinutes|null}}
 - PUT /incidents/:id/requirements {capabilityCodes: string[] (min 1)} -> Incident
 - POST /incidents/:id/recommendations {objective?: eta or distance} -> Recommendation
 - GET /incidents/:id/recommendations/latest -> Recommendation or null
-- POST /incidents/:id/receiving-requests {facilityIds: uuid[]} -> Incident (201). 422 FACILITY_NOT_ELIGIBLE with details[] if any facility lacks a requirement, declined/withdrew, is inactive or reports not_accepting.
+- POST /incidents/:id/receiving-requests {facilityIds: uuid[], reaskReason?} -> Incident (201). 422 FACILITY_NOT_ELIGIBLE with details[] if any facility lacks a requirement, declined/withdrew, is inactive or reports not_accepting. reaskReason allows asking a facility that declined or withdrew; it must accept again.
 - GET /receiving-requests?status=pending|all -> Request[] (hospital inbox: own facility)
-- POST /receiving-responses {receivingRequestId, decision: accept or decline or withdraw, reason?} -> Request. reason required for decline/withdraw.
+- POST /receiving-responses {receivingRequestId, decision: accept or decline or withdraw, reason?} -> Request. reason required for decline/withdraw. An accepted request may be accepted again only after the requirements changed (clears that alert).
 - POST /incidents/:id/destination {facilityId, confirmed: true, expectedVersion: int, reason?} -> Incident. reason required when changing. 422 ACCEPTANCE_REQUIRED without an accepted request.
 - POST /incidents/:id/arrival {expectedVersion}; POST /incidents/:id/handover {expectedVersion, note?}
 - POST /incidents/:id/cancel {expectedVersion, reason}
+- POST /incidents/:id/arrival/revert {expectedVersion, reason} -> Incident (`incident:progress`)
+- POST /incidents/:id/patient-on-board {expectedVersion} -> Incident (`incident:progress`)
+- POST /incidents/:id/driver-reports/acknowledge -> Incident (`incident:manage`). Clears the DRIVER_OBSTRUCTION and DRIVER_CONTACT_REQUEST alerts.
+- Incident also has patientOnBoardAt|null and ambulancePositionStale; IncidentSummary has destinationAtRisk (an alert other than a driver report).
 - GET /incidents/:id/timeline -> [{id, action, actor:{id,fullName,role}, reason, details, createdAt}]
 - GET /v1/audit?limit=100 -> same shape plus incidentId, targetType, targetId
 - GET /v1/optimization/runs/:id -> {id, incidentId, status, createdAt, documentStatus: stored or pending, request, response}
@@ -163,8 +168,12 @@ POST /v1/simulate {seed:int, facilityCount:int(1-50)} -> {isSimulated:true, scen
 ## Road route (2026-12-28)
 `GET /v1/incidents/:id/route` (`incident:read`; ambulance operators only for their own ambulance).
 Data: `{ source: "osrm"|"straight_line", facilityId, distanceKm, durationMinutes, geometry: [[lat,lon]],
-steps: [{ type, modifier, street, atKm }] }`. 409 while no destination is confirmed or the incident is closed.
-Starts at the pickup, or the ambulance position recorded since the destination was first confirmed.
+steps: [{ type, modifier, street, atKm }], leg: "to_pickup"|"to_hospital", positionStale }`. 409 while no destination is confirmed or the incident is closed.
+Until the patient is on board, a position at most 2 minutes old gives a `to_pickup` route from the ambulance;
+without one the route runs from the pickup to the hospital. Once on board it runs from the recent position, or
+from the pickup with `positionStale: true`.
+
+Rate limits: 600 requests a minute per signed-in user (per address when not signed in), and 3000 per address.
 
 Optimizer `POST /v1/medical/evaluate` (internal) optionally takes `roadSource: { name, description }` with
 `road: { distanceMeters, durationSeconds }` on every candidate; supplying only some is rejected. The response's

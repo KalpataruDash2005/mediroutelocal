@@ -1,4 +1,4 @@
-import { get, patch } from '../api/client.js';
+import { get, patch, post } from '../api/client.js';
 import { paths } from '../api/paths.js';
 import { h } from '../lib/dom.js';
 import { createPage, POLL_MS } from '../lib/page.js';
@@ -47,10 +47,27 @@ boot('/superadmin.html', (me) => {
     }
   }
 
+  async function reinvite(user) {
+    try {
+      const { inviteToken } = await post(paths.reinvite(user.id), {});
+      const link = `${window.location.origin}/#invite=${encodeURIComponent(inviteToken)}`;
+      showMessage(message, `New one-time link for ${user.email}. It is shown only now: `);
+      message.append(
+        h('input', {
+          class: 'w-full mt-1 font-mono text-text-main',
+          readonly: true,
+          value: link,
+          'aria-label': 'One-time invite link'
+        })
+      );
+    } catch (error) {
+      showMessage(message, error.message, 'bad');
+    }
+  }
+
   function userControl(user) {
     if (user.id === me.id) return h('span', { class: 'text-text-secondary' }, 'You');
-    if (user.status === 'invited')
-      return h('span', { class: 'text-text-secondary' }, 'Invite pending');
+    if (user.status === 'invited') return button('New invite link', () => reinvite(user));
     return user.status === 'disabled'
       ? button('Restore', () => setStatus(user, 'active'))
       : button('Suspend', () => setStatus(user, 'disabled'));
@@ -197,5 +214,20 @@ boot('/superadmin.html', (me) => {
   }
   byId('sa-search').addEventListener('input', drawTables);
   mountUserModal(() => reload());
+  const phone = byId('control-phone');
+  get(paths.tenant)
+    .then((tenant) => {
+      phone.value = tenant.controlPhone ?? '';
+    })
+    .catch((error) => showMessage(message, error.message, 'bad'));
+  byId('control-phone-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      await patch(paths.tenant, { controlPhone: phone.value.trim() || null });
+      showMessage(message, 'Control number saved.');
+    } catch (error) {
+      showMessage(message, error.details?.[0]?.message ?? error.message, 'bad');
+    }
+  });
   mountHealth(page);
 });

@@ -65,6 +65,10 @@
         </header>
 
         <section class="drv-card drv-turn" aria-label="Next instruction">
+          <div id="mission-notice" class="drv-alert hidden" role="alert">
+            <p id="mission-notice-text"></p>
+            <button id="mission-notice-ok" type="button" class="underline">I have read this</button>
+          </div>
           <div id="alert-banner" class="drv-alert hidden" role="alert"></div>
           <div class="drv-turn-row">
             <span id="turn-icon" class="drv-turn-icon"></span>
@@ -89,6 +93,10 @@
             </p>
             <p id="eta-source" class="drv-note"></p>
             <p id="destination-note" class="drv-note"></p>
+            <p class="drv-note flex gap-4">
+              <a id="call-control" class="underline font-semibold hidden">Call control</a>
+              <a id="call-hospital" class="underline font-semibold hidden">Call hospital</a>
+            </p>
           </div>
           <p id="route-mode" class="drv-sim">GPS is off</p>
         </section>
@@ -128,6 +136,9 @@
               </button>
               <button id="btn-refresh" type="button">
                 <i data-lucide="refresh-cw" aria-hidden="true"></i><span>Recalculate</span>
+              </button>
+              <button id="btn-onboard" type="button">
+                <i data-lucide="user-check" aria-hidden="true"></i><span>Patient on Board</span>
               </button>
               <button id="btn-obstruction" type="button">
                 <i data-lucide="triangle-alert" class="drv-red" aria-hidden="true"></i

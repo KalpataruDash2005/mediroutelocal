@@ -5,6 +5,8 @@ import { POLL_MS } from '../lib/page.js';
 import { badge, empty } from '../ui/components.js';
 import { humanize } from '../utils/format.js';
 import { statusLabel } from '../utils/incident.js';
+import { newestRanking } from '../utils/ranking.js';
+import { can } from '../utils/roles.js';
 import { renderIncident } from './incidentView.js';
 import { mountNewIncident } from './newIncident.js';
 import { tracked } from './sync.js';
@@ -16,6 +18,8 @@ export function mountPatient(page, user) {
   let detailPage = null;
   let lastList = [];
   let catalog = [];
+  // The last ranking this page was given, shown even if the document store cannot return it.
+  const rankings = new Map();
   get(paths.capabilities)
     .then((list) => {
       catalog = list;
@@ -81,19 +85,25 @@ export function mountPatient(page, user) {
     detailPage = page.child();
     const region = detailPage.live(
       tracked(async () => {
-        const [incident, recommendation, timeline, ambulances] = await Promise.all([
+        const [incident, stored, timeline, ambulances, facilities] = await Promise.all([
           get(paths.incident(incidentId)),
-          get(paths.latestRecommendation(incidentId)),
+          // Not every role may see rankings, and a failure here must not hide the incident.
+          can(user, 'recommendation:run')
+            ? get(paths.latestRecommendation(incidentId)).catch(() => null)
+            : null,
           get(paths.timeline(incidentId)),
-          get(paths.ambulances)
+          get(paths.ambulances),
+          can(user, 'receiving:request') ? get(paths.facilities) : []
         ]);
-        return { incident, recommendation, timeline, ambulances };
+        const recommendation = newestRanking(stored, rankings.get(incidentId));
+        return { incident, recommendation, timeline, ambulances, facilities };
       }),
       (data) =>
         renderIncident({
           ...data,
           user,
           catalog,
+          onRanked: (ranking) => rankings.set(incidentId, ranking),
           reload: async () => {
             await region.reload();
             await list.reload();

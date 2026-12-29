@@ -75,8 +75,12 @@ function navState({ incident, trip, gps }) {
 function renderInstruction(state) {
   const { incident, trip } = state;
   if (!trip?.path) {
-    setIcon(byId('turn-icon'), 'clock');
-    text('turn-title', trip ? 'Loading route' : incident ? 'Waiting' : 'No mission');
+    const arrivedAlready = incident?.status === 'arrived';
+    setIcon(byId('turn-icon'), arrivedAlready ? 'flag' : 'clock');
+    text(
+      'turn-title',
+      arrivedAlready ? 'Arrived' : trip ? 'Loading route' : incident ? 'Waiting' : 'No mission'
+    );
     text('turn-distance', '');
     text(
       'turn-street',
@@ -106,7 +110,11 @@ function renderInstruction(state) {
     'turn-street',
     arrived ? 'Arrival is recorded' : next.street ? `onto ${next.street}` : 'Follow the route'
   );
-  text('destination-name', incident.destinationFacility.name);
+  const toPickup = !arrived && route.leg === 'to_pickup';
+  text(
+    'destination-name',
+    toPickup ? `Pickup: ${incident.pickupDescription}` : incident.destinationFacility.name
+  );
 
   const { fix } = state.gps;
   const left = 1 - progress;
@@ -133,6 +141,12 @@ function renderAlerts({ incident, trip, gps }) {
   }
   const warning = gpsWarning({ gps, trip });
   if (warning) messages.push(warning);
+  if (trip?.route?.leg === 'to_pickup' && incident.status === 'destination_confirmed') {
+    messages.push('Route to the pickup. Press Patient on Board once the patient is in.');
+  }
+  if (trip?.route?.positionStale) {
+    messages.push('Your recorded position is old: this route starts at the pickup.');
+  }
   const banner = byId('alert-banner');
   const content = messages.join(' ');
   banner.classList.toggle('hidden', !content);
@@ -168,29 +182,45 @@ function renderNotes({ incident, trip }) {
   note.textContent = notes.join(' · ');
 }
 
-function renderButtons({ incident, user, online, gps }) {
+function renderCall(id, phone) {
+  const link = byId(id);
+  link.classList.toggle('hidden', !phone);
+  if (phone) link.href = `tel:${phone.replace(/[^+0-9]/g, '')}`;
+  else link.removeAttribute('href');
+}
+
+function renderButtons({ incident, user, online, gps, controlPhone }) {
   const report = can(user, 'incident:progress') && online && Boolean(incident);
   const enRoute = incident?.status === 'destination_confirmed';
+  const arrived = incident?.status === 'arrived';
+  renderCall('call-control', controlPhone);
+  renderCall('call-hospital', incident?.destinationFacility?.contactPhone);
+  byId('btn-onboard').disabled = !(report && !arrived && !incident.patientOnBoardAt);
   byId('btn-nav-toggle').disabled = !(user.ambulanceId && can(user, 'ambulance:location'));
-  byId('btn-arrive').disabled = !(report && enRoute);
+  byId('btn-arrive').disabled = !(report && (enRoute || arrived));
   byId('btn-obstruction').disabled = !report;
   byId('btn-contact').disabled = !report;
   setIcon(byId('nav-toggle-icon'), gps.watching ? 'pause' : 'play');
   text('nav-toggle-label', gps.watching ? 'Stop GPS' : 'Start GPS');
-  text('arrive-label', incident?.status === 'arrived' ? 'Arrival Confirmed' : 'Confirm Arrival');
+  text('arrive-label', arrived ? 'Undo Arrival' : 'Confirm Arrival');
 }
 
-function renderConnection({ online, syncedAt }) {
+function renderConnection({ online, failing, syncedAt }) {
   text('net-state', online ? 'Online' : 'Offline');
   setIcon(byId('net-icon'), online ? 'wifi' : 'wifi-off');
   const age = syncedAt ? Math.max(0, Math.round((Date.now() - syncedAt) / 1000)) : null;
   const seen = age === null ? 'no data yet' : `${age}s ago`;
-  text('live-state', `${online ? 'Live' : 'Offline'} · ${seen}`);
-  byId('live-state').parentElement.classList.toggle('offline', !online);
+  const state = !online ? 'Offline' : failing ? 'Not updating' : 'Live';
+  text('live-state', `${state} · ${seen}`);
+  byId('live-state').parentElement.classList.toggle('offline', state !== 'Live');
 }
 
 export function renderPanel(state) {
-  const label = state.online ? navState(state) : 'Connection Lost';
+  const label = !state.online
+    ? 'Connection Lost'
+    : state.failing
+      ? 'Not Updating'
+      : navState(state);
   text('nav-state', label);
   byId('nav-dot').classList.toggle('active', label === 'Navigation Active');
   renderInstruction(state);

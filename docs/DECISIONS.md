@@ -43,6 +43,11 @@ project brief. Where they conflict, the brief wins and the conflict is listed he
 | D25 | Access audit volume | `incident.viewed` is recorded at most once per user and incident every 15 minutes because screens poll. |
 | D26 | Known limitation: lockout | Five failed logins lock an account for 15 minutes, so someone who knows an email can lock it deliberately. |
 | D27 | Driver UI (user, 2026-12-28) | Follows `docs/design/driver-3d.webp` and `driver-flat.webp` (one layout, 3D/flat toggle). Supersedes `driver.html`. |
+| D28 | Asking again after a refusal (user, 2026-12-29) | A declined or withdrawn hospital can be asked again with a written reason. The old answer stays in history and the hospital must accept again. |
+| D29 | Undoing an arrival (user, 2026-12-29) | The paramedic or the driver can reverse an arrival with a reason, then withdraw the hospital or pick another accepted one. |
+| D30 | Stale ambulance position (user, 2026-12-29) | A position older than 2 minutes is not routed from and is shown as old. |
+| D31 | Patient on board | Recorded by the paramedic or driver; cleared when the ambulance is replaced. Routes lead to the pickup until then. Replaces D24. |
+| D32 | Driver reports | Obstruction and contact requests stay as incident alerts until acknowledged. No call is placed: the driver gets a phone link to a per-organization control number. |
 
 **Road navigation and Vadodara (user request, 2026-12-28).** The driver page is a flat Leaflet map only; the drawn
 3D city was removed. The route comes from `GET /v1/incidents/:id/route`: the backend asks an OSRM server
@@ -62,4 +67,3 @@ The `simulated` and `manual` location sources remain for seed data and tests.
 **Self-hosted routing (user request, 2026-12-28).** An OSRM container serves a Gujarat cut of Geofabrik's western
 India extract; the public router is no longer used. OSRM snaps any point to its nearest road, so an answer that moved
 a point more than 1 km is rejected and treated as unavailable.
-

@@ -26,6 +26,7 @@ const UPDATABLE = {
   requirementsRecordedBy: 'requirements_recorded_by',
   requirementsRecordedAt: 'requirements_recorded_at',
   arrivedAt: 'arrived_at',
+  patientOnBoardAt: 'patient_on_board_at',
   handoverCompletedAt: 'handover_completed_at',
   closedAt: 'closed_at',
 };

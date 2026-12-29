@@ -5,6 +5,8 @@ const incident = (incidentId) => `/v1/incidents/${id(incidentId)}`;
 export const paths = {
   users: '/v1/users',
   invite: '/v1/users/invite',
+  tenant: '/v1/tenant',
+  reinvite: (userId) => `/v1/users/${id(userId)}/reinvite`,
   user: (userId) => `/v1/users/${id(userId)}`,
   capabilities: `${medical}/capabilities`,
   facilities: `${medical}/facilities`,
@@ -27,5 +29,8 @@ export const paths = {
   arrival: (incidentId) => `${incident(incidentId)}/arrival`,
   handover: (incidentId) => `${incident(incidentId)}/handover`,
   cancel: (incidentId) => `${incident(incidentId)}/cancel`,
+  revertArrival: (incidentId) => `${incident(incidentId)}/arrival/revert`,
+  patientOnBoard: (incidentId) => `${incident(incidentId)}/patient-on-board`,
+  acknowledgeReports: (incidentId) => `${incident(incidentId)}/driver-reports/acknowledge`,
   driverReports: (incidentId) => `${incident(incidentId)}/driver-reports`
 };

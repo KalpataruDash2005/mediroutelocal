@@ -79,6 +79,13 @@ export function showMessage(slot, text, tone = 'good') {
   slot.className = `text-body-sm px-3 py-2 rounded ${TONES[tone]}`;
 }
 
+/** A poll may have re-rendered the region meanwhile: find the slot now on the page. */
+function liveSlot(slot) {
+  if (!slot || slot.isConnected) return slot;
+  const key = slot.dataset?.key;
+  return key ? document.querySelector(`[data-key="${CSS.escape(key)}"]`) : null;
+}
+
 /** Runs a user action with the trigger disabled, reporting failures in `slot`. */
 export async function runAction(trigger, slot, action) {
   if (trigger) trigger.disabled = true;
@@ -86,7 +93,9 @@ export async function runAction(trigger, slot, action) {
   try {
     await action();
   } catch (error) {
-    slot?.replaceChildren(errorBox(error));
+    const live = liveSlot(slot);
+    if (live) live.replaceChildren(errorBox(error));
+    else if (slot) window.alert(error.message);
   } finally {
     if (trigger) trigger.disabled = false;
   }

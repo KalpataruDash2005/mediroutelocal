@@ -4,7 +4,7 @@ import { env } from './config/env.js';
 import { RATE_LIMITS } from './constants/index.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFoundHandler } from './middlewares/notFoundHandler.js';
-import { rateLimiter } from './middlewares/rateLimiter.js';
+import { callerKey, rateLimiter } from './middlewares/rateLimiter.js';
 import { requestId } from './middlewares/requestId.js';
 import { requestLogger } from './middlewares/requestLogger.js';
 import { securityHeaders } from './middlewares/securityHeaders.js';
@@ -25,7 +25,8 @@ export function createApp({ rateLimits, trustProxy = env.TRUST_PROXY ?? false } 
   app.use(requestId, requestLogger, securityHeaders);
   app.use('/health', healthRoutes());
 
-  app.use('/v1', rateLimiter({ scope: 'api', ...limits.api }));
+  app.use('/v1', rateLimiter({ scope: 'api-address', ...limits.apiAddress }));
+  app.use('/v1', rateLimiter({ scope: 'api', ...limits.api, keyOf: callerKey }));
   app.use(express.json({ limit: '100kb' }), cookieParser());
   app.use('/v1', authRoutes(limits));
   app.use('/v1', adminRoutes());

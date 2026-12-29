@@ -14,6 +14,7 @@ import {
 import { describeAvailability } from '../utils/availability.js';
 import { formatDistance, formatEta, formatTime, humanize } from '../utils/format.js';
 import { canEditIncident, hasOpenRequest } from '../utils/incident.js';
+import { askable } from '../utils/ranking.js';
 import { can } from '../utils/roles.js';
 
 function rankedItem(entry, box) {
@@ -50,7 +51,45 @@ function rankedItem(entry, box) {
   );
 }
 
-export function renderRecommendation({ incident, recommendation, user, reload }, card) {
+function requestButton(incident, boxes, slot, reload) {
+  return button(
+    'Send receiving requests',
+    (event) =>
+      runAction(event.currentTarget, slot, async () => {
+        const facilityIds = boxes.filter((b) => b.input.checked).map((b) => b.id);
+        if (!facilityIds.length) throw new Error('Choose at least one hospital.');
+        await post(paths.receivingRequests(incident.id), { facilityIds });
+        await reload();
+      }),
+    { variant: 'primary' }
+  );
+}
+
+/** Asking hospitals must not depend on the ranking service or its stored documents. */
+function unrankedList(incident, facilities, slot, reload) {
+  const boxes = askable(incident, facilities).map((facility) => ({
+    id: facility.id,
+    name: facility.name,
+    input: checkbox(false, {
+      'data-key': `ask-${facility.id}`,
+      'aria-label': `Request ${facility.name}`
+    })
+  }));
+  if (!boxes.length) return null;
+  return h(
+    'details',
+    { 'data-key': 'unranked', class: 'flex flex-col gap-2' },
+    h('summary', { class: 'text-body-sm underline cursor-pointer' }, 'Ask without a ranking'),
+    h('p', { class: MUTED }, 'Hospitals that report every required facility, in no order.'),
+    boxes.map(({ input, name }) =>
+      h('label', { class: 'flex items-center gap-2 text-body-sm' }, input, name)
+    ),
+    requestButton(incident, boxes, slot, reload)
+  );
+}
+
+export function renderRecommendation(context, card) {
+  const { incident, recommendation, facilities, user, reload, onRanked } = context;
   const editable = canEditIncident(incident.status);
   const slot = errorSlot('recommendation-error');
   const objective = select({ 'data-key': 'objective', 'aria-label': 'Rank by' }, [
@@ -66,17 +105,29 @@ export function renderRecommendation({ incident, recommendation, user, reload },
       objective,
       button('Rank hospitals', (event) =>
         runAction(event.currentTarget, slot, async () => {
-          await post(paths.recommendations(incident.id), { objective: objective.value });
+          const ranking = await post(
+            paths.recommendations(incident.id),
+            { objective: objective.value },
+            undefined,
+            45_000
+          );
+          onRanked(ranking);
           await reload();
         })
       )
     );
 
+  const canRequest = editable && can(user, 'receiving:request');
   if (!recommendation) {
-    return card('Hospital ranking', empty('No ranking yet.'), run, slot);
+    return card(
+      'Hospital ranking',
+      empty('No ranking yet.'),
+      run,
+      canRequest && unrankedList(incident, facilities, slot, reload),
+      slot
+    );
   }
 
-  const canRequest = editable && can(user, 'receiving:request');
   const boxes = recommendation.ranked.map((entry) => {
     const open = hasOpenRequest(incident, entry.facilityId);
     return {
@@ -104,16 +155,11 @@ export function renderRecommendation({ incident, recommendation, user, reload },
     ),
     canRequest &&
       boxes.length > 0 &&
-      button(
-        'Send receiving requests',
-        (event) =>
-          runAction(event.currentTarget, slot, async () => {
-            const facilityIds = boxes.filter((b) => b.input.checked).map((b) => b.entry.facilityId);
-            if (!facilityIds.length) throw new Error('Choose at least one hospital.');
-            await post(paths.receivingRequests(incident.id), { facilityIds });
-            await reload();
-          }),
-        { variant: 'primary' }
+      requestButton(
+        incident,
+        boxes.map(({ entry, input }) => ({ id: entry.facilityId, input })),
+        slot,
+        reload
       ),
     slot,
     recommendation.excluded.length > 0 &&

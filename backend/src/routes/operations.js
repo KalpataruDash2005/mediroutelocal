@@ -57,6 +57,21 @@ export function operationRoutes() {
     controller.confirmDestination,
   );
   router.post('/incidents/:id/arrival', guard('incident:progress', incidents.arrival), controller.arrival);
+  router.post(
+    '/incidents/:id/arrival/revert',
+    guard('incident:progress', incidents.cancel),
+    controller.revertArrival,
+  );
+  router.post(
+    '/incidents/:id/patient-on-board',
+    guard('incident:progress', incidents.arrival),
+    controller.patientOnBoard,
+  );
+  router.post(
+    '/incidents/:id/driver-reports/acknowledge',
+    guard('incident:manage', incidents.byId),
+    controller.acknowledgeDriverReports,
+  );
   router.post('/incidents/:id/handover', guard('incident:progress', incidents.handover), controller.handover);
   router.post('/incidents/:id/cancel', guard('incident:manage', incidents.cancel), controller.cancel);
 

@@ -41,5 +41,5 @@ test('a destination is not confirmed once acceptance is withdrawn or an alert is
   assert.equal(destinationStands(incident('withdrawn')), false);
   assert.equal(destinationStands(incident('accepted', [{ code: 'DESTINATION_INACTIVE' }])), false);
   assert.match(statusLabel(incident('withdrawn')), /NOT confirmed/);
-  assert.match(statusLabel({ status: 'destination_confirmed', hasAlert: true }), /NOT confirmed/);
+  assert.match(statusLabel({ status: 'destination_confirmed', destinationAtRisk: true }), /NOT confirmed/);
 });

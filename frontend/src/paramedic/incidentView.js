@@ -21,6 +21,7 @@ import {
   confirmableRequests,
   destinationStands,
   isClosed,
+  isDriverAlert,
   statusLabel
 } from '../utils/incident.js';
 import { can } from '../utils/roles.js';
@@ -30,7 +31,17 @@ import { renderRequests } from './requests.js';
 const card = (title, ...children) =>
   h('section', { class: CARD }, h('h3', { class: HEADING }, title), ...children);
 
-function summary({ incident }) {
+function summary({ incident, user, reload }) {
+  const slot = errorSlot('reports-error');
+  const acknowledge =
+    incident.alerts.some(isDriverAlert) &&
+    can(user, 'incident:manage') &&
+    button('Acknowledge driver reports', (event) =>
+      runAction(event.currentTarget, slot, async () => {
+        await post(paths.acknowledgeReports(incident.id), {});
+        await reload();
+      })
+    );
   return card(
     `Incident ${incident.reference}`,
     h(
@@ -50,7 +61,9 @@ function summary({ incident }) {
     ),
     incident.alerts.map((alert) =>
       h('p', { class: `px-3 py-2 rounded text-body-sm ${TONES.bad}`, role: 'alert' }, alert.message)
-    )
+    ),
+    acknowledge,
+    slot
   );
 }
 
@@ -67,6 +80,21 @@ function ambulanceCard({ incident, ambulances, user, reload }) {
   return card(
     'Ambulance',
     h('p', { class: 'text-body-md' }, current?.callSign ?? 'No ambulance assigned.'),
+    current &&
+      h(
+        'p',
+        { class: MUTED },
+        incident.patientOnBoardAt
+          ? `Patient on board since ${formatTime(incident.patientOnBoardAt)}.`
+          : 'Patient not yet on board.'
+      ),
+    incident.ambulancePositionStale &&
+      !isClosed(incident.status) &&
+      h(
+        'p',
+        { class: `px-3 py-2 rounded text-body-sm ${TONES.warn}` },
+        `Ambulance position is old (last at ${formatTime(incident.ambulanceLocation.recordedAt)}). Routes do not use it.`
+      ),
     editable &&
       h(
         'div',
@@ -164,7 +192,7 @@ function destinationCard({ incident, user, reload }) {
         'div',
         { class: `px-3 py-2 rounded text-body-sm font-semibold ${TONES.bad}`, role: 'alert' },
         h('p', null, 'This destination is NOT currently confirmed.'),
-        incident.alerts.map((alert) => h('p', null, alert.message))
+        incident.alerts.filter((a) => !isDriverAlert(a)).map((alert) => h('p', null, alert.message))
       ),
     allowed &&
       options.map((request) =>
@@ -204,6 +232,18 @@ function progressCard({ incident, user, reload }) {
       });
     });
 
+  if (!incident.patientOnBoardAt && canEditIncident(incident.status) && incident.ambulance) {
+    if (can(user, 'incident:progress')) {
+      actions.push(
+        step(
+          'Patient on board',
+          paths.patientOnBoard(incident.id),
+          { message: 'Record that the patient is in the ambulance?' },
+          () => ({})
+        )
+      );
+    }
+  }
   if (incident.status === 'destination_confirmed' && can(user, 'incident:progress')) {
     actions.push(
       step(
@@ -221,6 +261,20 @@ function progressCard({ incident, user, reload }) {
         paths.handover(incident.id),
         { message: 'Record that the patient was handed over?', reasonLabel: 'Note (optional)' },
         ({ reason }) => (reason ? { note: reason } : {})
+      )
+    );
+  }
+  if (incident.status === 'arrived' && can(user, 'incident:progress')) {
+    actions.push(
+      step(
+        'Undo arrival',
+        paths.revertArrival(incident.id),
+        {
+          message: 'Use this if arrival was recorded by mistake or the patient was turned away.',
+          reasonLabel: 'Reason',
+          reasonRequired: true
+        },
+        ({ reason }) => ({ reason })
       )
     );
   }

@@ -3,6 +3,7 @@ import { paths } from '../api/paths.js';
 import { h } from '../lib/dom.js';
 import { checkbox, showMessage } from '../ui/components.js';
 import { createMap } from '../ui/map.js';
+import { changedCapabilities, changedFields } from '../utils/facility.js';
 import { can } from '../utils/roles.js';
 
 const byId = (id) => document.getElementById(id);
@@ -50,14 +51,19 @@ export function mountHospitalForm(user, catalog, onSaved) {
     );
   }
 
-  function setMode(facility) {
+  /** Titles and buttons for adding or editing; leaves the field values alone. */
+  function setEditing(facility) {
     editing = facility;
-    form.reset();
     byId('form-title').textContent = facility
       ? `Edit ${facility.name}`
       : 'Add Hospital & Facilities';
     byId('form-submit-label').textContent = facility ? 'Save Changes' : 'Add Hospital';
     byId('form-cancel').classList.toggle('hidden', !facility);
+  }
+
+  function setMode(facility) {
+    form.reset();
+    setEditing(facility);
     if (facility) {
       status.prepend(unchanged);
       status.value = '';
@@ -73,13 +79,11 @@ export function mountHospitalForm(user, catalog, onSaved) {
     showMarker();
   }
 
-  function capabilityStatuses(previous) {
-    const known = new Map((previous?.capabilities ?? []).map((c) => [c.code, c.status]));
-    return [...byId('capability-options').querySelectorAll('input')].map((input) => {
-      const unchecked = known.get(input.value) === 'unknown' ? 'unknown' : 'unavailable';
-      return { code: input.value, status: input.checked ? 'available' : unchecked };
-    });
-  }
+  const ticked = () =>
+    [...byId('capability-options').querySelectorAll('input')].map((input) => ({
+      code: input.value,
+      checked: input.checked
+    }));
 
   async function save() {
     const previous = editing;
@@ -92,21 +96,29 @@ export function mountHospitalForm(user, catalog, onSaved) {
     };
     const newStatus = status.value;
     const bays = byId('h-bays').value;
-    const capabilities = capabilityStatuses(previous);
+    const capabilities = changedCapabilities(previous, ticked());
 
-    const facility = previous
-      ? await patch(paths.facility(previous.id), fields)
-      : await post(paths.facilities, {
-          ...fields,
-          contactName: 'Emergency Department',
-          dataOwner: user.tenant.name
-        });
+    let facility = previous;
+    if (!previous) {
+      facility = await post(paths.facilities, {
+        ...fields,
+        contactName: 'Emergency Department',
+        dataOwner: user.tenant.name
+      });
+    } else {
+      const changed = changedFields(previous, fields);
+      if (Object.keys(changed).length) {
+        facility = await patch(paths.facility(previous.id), changed);
+        setEditing(facility);
+      }
+    }
     try {
       if (capabilities.length) {
-        await api(paths.facilityCapabilities(facility.id), {
+        facility = await api(paths.facilityCapabilities(facility.id), {
           method: 'PUT',
           body: { capabilities, source: SOURCE }
         });
+        setEditing(facility);
       }
       // A new hospital without a report already reads "unknown".
       if (newStatus && (previous || newStatus !== 'unknown')) {
@@ -118,8 +130,9 @@ export function mountHospitalForm(user, catalog, onSaved) {
         });
       }
     } catch (error) {
-      // The hospital exists now: keep editing it so a retry cannot create a duplicate.
-      if (!previous) setMode(facility);
+      // The hospital exists now: keep editing it, with the same ticks, so a retry cannot
+      // create a duplicate or report every facility as unavailable.
+      setEditing(facility);
       onSaved();
       throw new Error(
         `The hospital was saved, but capabilities or status were not: ${error.message}`,

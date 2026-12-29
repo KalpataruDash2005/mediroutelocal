@@ -81,6 +81,16 @@ export async function updateUser(tenantId, userId, patch, db = pool) {
   return findUserById(tenantId, userId, undefined, db);
 }
 
+/** The previous link stops working. */
+export async function replaceInvite(tenantId, userId, tokenHash, expiresAt, db = pool) {
+  await db.query(
+    `UPDATE users SET invite_token_hash = $3, invite_expires_at = $4, updated_at = now()
+      WHERE tenant_id = $1 AND id = $2 AND status = 'invited'`,
+    [tenantId, userId, tokenHash, expiresAt],
+  );
+  return findUserById(tenantId, userId, undefined, db);
+}
+
 /** Sets the password, activates an invited user and consumes the invite. Null if not in `invited` state. */
 export async function activateInvitedUser(tenantId, userId, passwordHash, db = pool) {
   const result = await db.query(

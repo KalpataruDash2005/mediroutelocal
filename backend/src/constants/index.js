@@ -20,6 +20,8 @@ export const PASSWORD_MAX_BYTES = 72; // bcrypt ignores anything beyond this
 export const LOGIN_MAX_FAILURES = 5;
 export const INVITE_TTL_DAYS = 7;
 export const MAX_CANDIDATES = 500; // optimizer limit
+/** An older ambulance position is not used to route from. */
+export const POSITION_MAX_AGE_MS = 2 * 60 * 1000;
 export const DETAIL_VIEW_AUDIT_WINDOW_MS = 15 * 60 * 1000;
 export const OUTBOX_MAX_ATTEMPTS = 8;
 export const OUTBOX_DEAD_COOLDOWN_SECONDS = 15 * 60;
@@ -35,5 +37,7 @@ export const ACTIVE_INCIDENT_STATUSES = Object.freeze([
 export const RATE_LIMITS = Object.freeze({
   auth: { max: 20, windowSeconds: 60 },
   refresh: { max: 60, windowSeconds: 60 },
-  api: { max: 600, windowSeconds: 60 },
+  api: { max: 600, windowSeconds: 60 }, // per signed-in user
+  // Ceiling per address: a whole station or hospital can sit behind one.
+  apiAddress: { max: 3000, windowSeconds: 60 },
 });

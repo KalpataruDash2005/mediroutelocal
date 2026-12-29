@@ -38,7 +38,7 @@ export const recommendations = {
 
 export const receivingRequests = {
   params: idParams,
-  body: z.strictObject({ facilityIds: z.array(id).min(1).max(20) }),
+  body: z.strictObject({ facilityIds: z.array(id).min(1).max(20), reaskReason: optionalText(1000) }),
 };
 
 export const destination = {

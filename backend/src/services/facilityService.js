@@ -4,7 +4,7 @@ import { facilities, incidents, reference } from '../repositories/postgres/index
 import { facilityProfiles } from '../repositories/mongodb/index.js';
 import { facilityCache } from '../repositories/redis/index.js';
 import { availabilityOf } from '../utils/availability.js';
-import { AppError, invalid, notFound } from '../utils/errors.js';
+import { AppError, conflict, invalid, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { record } from './auditService.js';
 import { auditDestinationRisk } from './destinationRisk.js';
@@ -93,21 +93,33 @@ export function updateFacility(ctx, facilityId, patch) {
 
 export function reportCapabilities(ctx, facilityId, { capabilities, source }) {
   return committed(ctx, async (db) => {
-    await requireFacility(ctx, facilityId, { lock: 'update' }, db);
+    const current = await requireFacility(ctx, facilityId, { lock: 'update' }, db);
     const catalog = new Set((await reference.listCapabilities(db)).map((c) => c.code));
     const unknown = capabilities.filter((c) => !catalog.has(c.code)).map((c) => c.code);
     if (unknown.length) throw invalid(`Unknown capability: ${unknown.join(', ')}`);
+    const seen = new Map(current.capabilities.map((c) => [c.code, c.updatedAt.getTime()]));
+    const changed = capabilities.filter(
+      (c) =>
+        c.expectedUpdatedAt !== undefined &&
+        (c.expectedUpdatedAt === null ? null : Date.parse(c.expectedUpdatedAt)) !== (seen.get(c.code) ?? null),
+    );
+    if (changed.length) {
+      throw conflict(
+        `Someone else reported ${changed.map((c) => c.code).join(', ')} since you opened this hospital. Cancel and open it again.`,
+      );
+    }
+    const reports = capabilities.map(({ code, status }) => ({ code, status }));
     await facilities.upsertFacilityCapabilities(
       ctx.tenantId,
       facilityId,
-      capabilities,
+      reports,
       { source, verifiedBy: ctx.userId },
       db,
     );
     await record(
       ctx,
       'facility.capabilities_reported',
-      { targetType: 'facility', targetId: facilityId, details: { capabilities, source } },
+      { targetType: 'facility', targetId: facilityId, details: { capabilities: reports, source } },
       db,
     );
     const lost = new Set(capabilities.filter((c) => c.status !== 'available').map((c) => c.code));

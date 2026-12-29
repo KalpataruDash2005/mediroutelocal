@@ -2,6 +2,7 @@ name: mediroute
 
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: mediroute
@@ -16,6 +17,7 @@ services:
       retries: 20
 
   mongodb:
+    restart: unless-stopped
     image: mongo:7
     environment:
       MONGO_INITDB_ROOT_USERNAME: mediroute
@@ -29,6 +31,7 @@ services:
       retries: 20
 
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set in .env}", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     ports: ["127.0.0.1:56379:6379"]
@@ -39,6 +42,7 @@ services:
       retries: 20
 
   optimization:
+    restart: unless-stopped
     build: ./optimization-service
     profiles: [app]
     environment:
@@ -51,6 +55,7 @@ services:
       retries: 20
 
   backend:
+    restart: unless-stopped
     build: ./backend
     profiles: [app]
     environment:
@@ -99,6 +104,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    restart: unless-stopped
     build:
       context: ./frontend
       args:

@@ -11,9 +11,11 @@ import { createNavMap } from './navMap.js';
 import { renderPanel, renderScene } from './view.js';
 import { measure, snap } from './navigation.js';
 import { shouldRecord, unavailableReason, usable, watchPosition } from './gps.js';
+import { missionNotice } from './notice.js';
 
 const OFF_ROUTE_KM = 0.06;
 const REROUTE_MS = 20_000;
+const RETRY_MS = 10_000;
 
 const byId = (id) => document.getElementById(id);
 
@@ -26,7 +28,9 @@ const state = {
   trip: null,
   gps: { watching: false, fix: null, error: null, recorded: null },
   online: navigator.onLine,
-  syncedAt: null
+  failing: false,
+  syncedAt: null,
+  controlPhone: null
 };
 let map;
 let reload = async () => {};
@@ -58,7 +62,8 @@ const newTrip = (key) => ({
   progress: 0,
   next: 1,
   offRoute: false,
-  reroutedAt: 0
+  reroutedAt: 0,
+  triedAt: 0
 });
 
 /** Places the latest usable GPS fix on the route. */
@@ -71,19 +76,28 @@ function followRoute() {
   if (!trip.offRoute) Object.assign(trip, { progress, next });
 }
 
+/** A failed load keeps the destination and any earlier route on screen. */
 async function loadRoute(trip, incidentId) {
+  trip.triedAt = Date.now();
   try {
     const route = await get(paths.route(incidentId));
-    if (state.trip !== trip) return;
+    if (state.trip !== trip) return false;
     Object.assign(trip, { route, path: measure(route.geometry), progress: 0, next: 1 });
     trip.offRoute = false;
     followRoute();
     render();
+    return true;
   } catch (error) {
-    if (state.trip !== trip) return;
-    if (!trip.path) state.trip = null; // the next poll tries again
+    if (state.trip !== trip) return false;
     feedback(`Route not loaded: ${error.message}`);
+    return false;
   }
+}
+
+function retryRoute() {
+  const { trip, incident, online } = state;
+  const wanted = trip && !trip.route && online && incident.status === 'destination_confirmed';
+  if (wanted && Date.now() - trip.triedAt >= RETRY_MS) loadRoute(trip, incident.id);
 }
 
 function render() {
@@ -118,8 +132,11 @@ function onFix(fix) {
   Object.assign(state.gps, { fix, error: null });
   followRoute();
   const { trip, incident } = state;
+  // Without the patient the route should lead to the pickup, which needs this position on file.
+  const wrongLeg = !incident?.patientOnBoardAt && trip?.route?.leg === 'to_hospital';
   const rerouting =
-    trip?.offRoute &&
+    trip &&
+    (trip.offRoute || (wrongLeg && usable(fix))) &&
     state.online &&
     incident.status === 'destination_confirmed' &&
     Date.now() - trip.reroutedAt >= REROUTE_MS;
@@ -155,12 +172,29 @@ function toggleGps() {
 function updateTrip() {
   const { incident } = state;
   const facility = destinationOf(incident);
-  const key = facility && `${incident.id}:${facility.id}`;
+  const key = facility && `${incident.id}:${facility.id}:${Boolean(incident.patientOnBoardAt)}`;
   if (state.trip?.key !== key) {
-    if (state.trip && facility) feedback(`Destination: ${facility.name}.`);
     state.trip = facility ? newTrip(key) : null;
-    if (state.trip) loadRoute(state.trip, incident.id);
+    // There is no route to ask for after arrival.
+    if (state.trip && incident.status === 'destination_confirmed') {
+      loadRoute(state.trip, incident.id);
+    }
   }
+}
+
+function showNotice(message) {
+  byId('mission-notice-text').textContent = message;
+  byId('mission-notice').classList.remove('hidden');
+}
+
+async function recalculate() {
+  await reload();
+  const { trip, incident, gps } = state;
+  if (!trip || incident.status !== 'destination_confirmed') {
+    return feedback('There is no route to recalculate.');
+  }
+  if (usable(gps.fix)) await record(gps.fix);
+  if (await loadRoute(trip, incident.id)) feedback('Route recalculated.');
 }
 
 function renderMissions() {
@@ -182,6 +216,8 @@ async function load() {
 }
 
 function onData({ missions, incident }) {
+  const notice = missionNotice(state.incident, missions, incident);
+  if (notice) showNotice(notice);
   state.missions = missions;
   state.incident = incident;
   state.selectedId = incident?.id ?? null;
@@ -211,14 +247,22 @@ boot('/driver.html', (user) => {
       }
     );
   }
+  get(paths.tenant)
+    .then((tenant) => {
+      state.controlPhone = tenant.controlPhone;
+      render();
+    })
+    .catch(() => {});
   reload = page.watch(
     async () => {
       try {
         const data = await load();
         state.syncedAt = Date.now();
+        state.failing = false;
         if (!state.online) setOnline(true);
         return data;
       } catch (error) {
+        state.failing = true;
         if (error.status === 0) setOnline(false);
         else feedback(error.message);
         throw error;
@@ -235,7 +279,11 @@ boot('/driver.html', (user) => {
     reload();
   });
   byId('btn-nav-toggle').addEventListener('click', toggleGps);
-  byId('btn-refresh').addEventListener('click', actions.recalculate);
+  byId('btn-refresh').addEventListener('click', recalculate);
+  byId('btn-onboard').addEventListener('click', actions.onBoard);
+  byId('mission-notice-ok').addEventListener('click', () =>
+    byId('mission-notice').classList.add('hidden')
+  );
   byId('btn-obstruction').addEventListener('click', actions.obstruction);
   byId('btn-contact').addEventListener('click', actions.contact);
   byId('btn-arrive').addEventListener('click', actions.arrive);
@@ -245,6 +293,9 @@ boot('/driver.html', (user) => {
 
   window.addEventListener('offline', () => setOnline(false));
   window.addEventListener('online', () => reload());
-  setInterval(() => renderPanel(state), 1000);
+  setInterval(() => {
+    retryRoute();
+    renderPanel(state);
+  }, 1000);
   render();
 });
