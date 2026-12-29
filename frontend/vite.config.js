@@ -7,10 +7,5 @@ export default defineConfig({
       '/v1': 'http://localhost:4000',
       '/health': 'http://localhost:4000'
     }
-  },
-  build: {
-    rollupOptions: {
-      input: ['index.html', 'driver.html', 'paramedic.html', 'superadmin.html']
-    }
   }
 });

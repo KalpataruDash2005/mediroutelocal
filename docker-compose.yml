@@ -16,20 +16,6 @@ services:
       timeout: 3s
       retries: 20
 
-  mongodb:
-    restart: unless-stopped
-    image: mongo:7
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: mediroute
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?set in .env}
-    ports: ["127.0.0.1:57017:27017"]
-    volumes: [mongo-data:/data/db]
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
   redis:
     restart: unless-stopped
     image: redis:7-alpine
@@ -41,19 +27,6 @@ services:
       timeout: 3s
       retries: 20
 
-  optimization:
-    restart: unless-stopped
-    build: ./optimization-service
-    profiles: [app]
-    environment:
-      OPTIMIZATION_TOKEN: ${OPTIMIZATION_TOKEN:?set in .env}
-    ports: ["127.0.0.1:8000:8000"]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
   backend:
     restart: unless-stopped
     build: ./backend
@@ -62,45 +35,41 @@ services:
       NODE_ENV: production
       PORT: 4000
       DATABASE_URL: postgres://mediroute:${POSTGRES_PASSWORD}@postgres:5432/mediroute
-      MONGODB_URL: mongodb://mediroute:${MONGO_PASSWORD}@mongodb:27017/?authSource=admin
-      MONGODB_DB: mediroute
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
-      JWT_SECRET: ${JWT_SECRET:?set in .env}
-      JWT_ISSUER: ${JWT_ISSUER:-mediroute-api}
-      JWT_AUDIENCE: ${JWT_AUDIENCE:-mediroute-web}
-      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
-      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
-      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
-      OPTIMIZATION_URL: http://optimization:8000
-      ROUTING_URL: ${ROUTING_URL:-http://routing:5000}
-      OPTIMIZATION_TOKEN: ${OPTIMIZATION_TOKEN}
-      STATUS_FRESHNESS_MINUTES: ${STATUS_FRESHNESS_MINUTES:-30}
-      RECEIVING_REQUEST_TTL_MINUTES: ${RECEIVING_REQUEST_TTL_MINUTES:-15}
-      SEED_PASSWORD: ${SEED_PASSWORD:-}
-      SESSION_MAX_HOURS: ${SESSION_MAX_HOURS:-24}
       # Only the nginx container may set X-Forwarded-For.
       TRUST_PROXY: 172.28.0.10
+      VALHALLA_URL: http://valhalla:8002
+      TRAFFIC_TAR_PATH: /traffic/traffic.tar
+      HOSPITALS_PATH: /traffic/hospitals.geojsonseq
+      TRAFFIC_MIN_VEHICLES: ${TRAFFIC_MIN_VEHICLES:-2}
+    volumes: ["./routing-data/valhalla:/traffic"]
+    # Valhalla creates traffic.tar as root, group-writable; the backend writes live speeds into it.
+    group_add: ["0"]
     ports: ["127.0.0.1:4000:4000"]
     depends_on:
       postgres: { condition: service_healthy }
-      mongodb: { condition: service_healthy }
       redis: { condition: service_healthy }
-      optimization: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 20
 
-  # Self-hosted road routing for Gujarat. Build its data first: scripts/prepare-routing.ps1
-  routing:
-    image: ghcr.io/project-osrm/osrm-backend:v5.27.1
+  # Road routing with live speeds. Its data: routing-data/valhalla (scripts/prepare-routing.ps1)
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted@sha256:f97373a92119a7addbd59d7dbf074a16bcebb518d1b65849639ecdc1d196c6ee
     profiles: ["app"]
-    command: ["osrm-routed", "--algorithm", "mld", "/data/gujarat.osrm"]
-    volumes: ["./routing-data:/data:ro"]
-    ports: ["127.0.0.1:55000:5000"]
+    environment:
+      build_admins: "True"
+      build_time_zones: "True"
+      build_elevation: "False"
+      build_tar: "True"
+      traffic_name: traffic
+      use_default_speeds_config: "False"
+      serve_tiles: "True"
+      server_threads: 4
+    volumes: ["./routing-data/valhalla:/custom_files"]
+    ports: ["127.0.0.1:8002:8002"]
     restart: unless-stopped
 
   frontend:
@@ -126,4 +95,3 @@ networks:
 
 volumes:
   postgres-data:
-  mongo-data:

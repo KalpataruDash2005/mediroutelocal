@@ -11,8 +11,7 @@ export function requestLogger(req, res, next) {
       path: req.originalUrl.split('?')[0],
       status: res.statusCode,
       durationMs: Math.round(Number(process.hrtime.bigint() - started) / 1e6),
-      userId: req.auth?.userId,
-      tenantId: req.auth?.tenantId,
+      clientId: req.navClient?.id,
     });
   });
   next();
