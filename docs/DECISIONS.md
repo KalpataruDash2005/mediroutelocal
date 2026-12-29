@@ -9,6 +9,7 @@ superadmin system is in git history (up to commit f64a32a).
 | Router | Valhalla: vehicle size per request and live speeds. See `.10x/adrs/001-valhalla-for-dynamic-rerouting.md`. |
 | Traffic | Only our own drivers' positions. A live speed needs two different trips, is their median, expires after 10 minutes and is never 0 (closed). |
 | Speed samples | Not counted near a trip's start and destination: waiting there is not congestion. |
+| Simulated traffic | Made by `backend/scripts/simulate.js` under a key marked simulated; counted separately, shown as SIMULATED and removed when its trips end. |
 | Road blocks | Reported by drivers, shared by all companies, expire, passed to the router per request. |
 | Rerouting | A better route is offered and the driver accepts it. Only a driver who has left the route gets a new one directly. |
 | Sign-in | One access key per company. No user accounts; the driver app keeps the key in the browser. |

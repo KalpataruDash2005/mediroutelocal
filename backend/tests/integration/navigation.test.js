@@ -37,6 +37,7 @@ const fake = createServer((req, res) => {
   req.on('data', (chunk) => (raw += chunk));
   req.on('end', () => {
     const body = JSON.parse(raw);
+    if (body.shape) return res.end(JSON.stringify({ edges: [{ id: 5 }] }));
     world.requests.push(body);
     const from = body.locations[0];
     const to = body.locations.at(-1);
@@ -55,11 +56,11 @@ let call;
 let as;
 let other;
 
-async function company(name) {
+async function company(name, { simulated = false } = {}) {
   const { insertClient } = await import('../../src/repositories/postgres/navigation.js');
   const { hashKey, newKey } = await import('../../src/services/nav/keys.js');
   const key = newKey();
-  await insertClient({ name, keyHash: hashKey(key) });
+  await insertClient({ name, keyHash: hashKey(key), simulated });
   return (method, path, body) => call(method, `/v1/nav${path}`, { headers: { 'X-API-Key': key }, body });
 }
 
@@ -73,11 +74,25 @@ const hospitals = [
   feature(undefined, { type: 'Point', coordinates: [73.17, 22.3] }),
 ];
 
+/** A one-tile traffic.tar holding one road edge, with the id the stand-in router matches to. */
+function trafficFile() {
+  const header = Buffer.alloc(512);
+  header.write('0.gph', 0);
+  header.write((40).toString(8).padStart(11, '0'), 124);
+  const body = Buffer.alloc(512);
+  body.writeBigUInt64LE(5n, 0);
+  body.writeUInt32LE(1, 16);
+  body.writeUInt32LE(3, 20);
+  return Buffer.concat([header, body, Buffer.alloc(1024)]);
+}
+const trafficPath = join(tmpdir(), `mediroute-traffic-${process.pid}.tar`);
+
 before(async () => {
+  await writeFile(trafficPath, trafficFile());
   await writeFile(hospitalFile, hospitals.map((line) => `\x1e${line}\n`).join(''));
   await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
   context = await setup({
-    overrides: { VALHALLA_URL: `http://127.0.0.1:${fake.address().port}`, HOSPITALS_PATH: hospitalFile },
+    overrides: { VALHALLA_URL: `http://127.0.0.1:${fake.address().port}`, HOSPITALS_PATH: hospitalFile, TRAFFIC_TAR_PATH: trafficPath },
   });
   call = client(context.app);
   as = await company('First');
@@ -88,6 +103,7 @@ after(async () => {
   await context.teardown();
   fake.close();
   await rm(hospitalFile, { force: true });
+  await rm(trafficPath, { force: true }).catch(() => {});
 });
 
 /** Makes the trip due for its periodic re-check. */
@@ -142,6 +158,7 @@ describe('routing API', () => {
     assert.equal(update.offer.reason, 'faster');
     assert.equal(update.offer.savingSeconds, 600);
     assert.equal(update.route.geometry.length, 2);
+    assert.equal(update.route.durationSeconds, 900); // the arrival time follows the traffic
     const accepted = expectStatus(
       await as('post', `/trips/${trip.tripId}/accept`, { offerId: update.offer.offerId }),
       200,
@@ -176,6 +193,30 @@ describe('routing API', () => {
     assert.equal(world.requests.some((r) => r.exclude_locations?.[0].lon === 73.18), true);
     expectStatus(await as('delete', `/reports/${report.id}`), 404);
     expectStatus(await other('delete', `/reports/${report.id}`), 200);
+  });
+
+  it('labels simulated speeds and removes them when the simulated trip ends', async () => {
+    const sim = await company('Simulator', { simulated: true });
+    const trips = [];
+    for (let i = 0; i < 2; i += 1) {
+      const trip = expectStatus(await sim('post', '/trips', { origin: A, destination: Z, vehicle }), 201);
+      await context.pool.query(
+        `UPDATE nav_trips SET state = jsonb_set(state, '{last}', $2) WHERE id = $1`,
+        [trip.tripId, { latitude: 22.3, longitude: 73.175, at: Date.now() - 5000 }],
+      );
+      trips.push(trip);
+    }
+    let update;
+    for (const trip of trips) {
+      update = expectStatus(
+        await sim('post', `/trips/${trip.tripId}/positions`, { latitude: 22.3, longitude: 73.18, speedKph: 5 }),
+        200,
+      );
+    }
+    assert.equal(update.traffic.simulatedRoadSegments, 1);
+    for (const trip of trips) expectStatus(await sim('post', `/trips/${trip.tripId}/end`), 200);
+    const after = await start();
+    assert.equal(after.traffic.simulatedRoadSegments, 0);
   });
 
   it('closes a trip to further positions', async () => {

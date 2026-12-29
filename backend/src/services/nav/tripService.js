@@ -3,7 +3,7 @@ import * as navigation from '../../repositories/postgres/navigation.js';
 import { conflict, notFound } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { costingFor } from './costing.js';
-import { metres, nearestOnLine, viaPoints } from './geo.js';
+import { lineMetres, metres, nearestOnLine, viaPoints } from './geo.js';
 import { BLOCK_NEAR_M, OFF_ROUTE_FIXES, OFF_ROUTE_M, RECHECK_MS, offerReason } from './rerouteRule.js';
 import * as traffic from './trafficService.js';
 import * as router from './valhallaClient.js';
@@ -28,10 +28,11 @@ function areaAround(...points) {
 }
 
 const trafficNote = () => {
-  const { enabled, liveRoadSegments } = traffic.status();
+  const { enabled, liveRoadSegments, simulatedRoadSegments } = traffic.status();
   return {
     liveTraffic: enabled,
     liveRoadSegments,
+    simulatedRoadSegments,
     note: 'Roads without recent vehicle data use normal road speeds.',
   };
 };
@@ -78,7 +79,7 @@ async function ownTrip(clientId, tripId) {
 export const getTrip = async (clientId, tripId) => present(await ownTrip(clientId, tripId));
 
 /** Turns one movement into a speed for the roads it covered. Failures never affect the driver. */
-async function learnSpeed(trip, last, position) {
+async function learnSpeed(trip, last, position, simulated) {
   const seconds = (position.at - (last?.at ?? 0)) / 1000;
   if (seconds < SAMPLE_MIN_S || seconds > SAMPLE_MAX_S) return last?.edges ?? [];
   if ([trip.origin, trip.destination].some((end) => metres(end, position) < ENDPOINT_M)) return [];
@@ -88,14 +89,14 @@ async function learnSpeed(trip, last, position) {
   // Too little movement to match a road: a stopped vehicle is still on the one it was last on.
   const edges = moved > 10 ? await router.matchEdges(last, position) : (last.edges ?? []);
   try {
-    await traffic.recordSpeed(edges, trip.id, Math.max(kph, 2));
+    await traffic.recordSpeed(edges, trip.id, { kph: Math.max(kph, 2), simulated });
   } catch (error) {
     logger.warn('speed sample not recorded', { error: error.message });
   }
   return edges;
 }
 
-export async function addPosition(clientId, tripId, input) {
+export async function addPosition({ id: clientId, simulated }, tripId, input) {
   const trip = await ownTrip(clientId, tripId);
   if (trip.status !== 'active') throw conflict('This trip has ended.');
   const now = Date.now();
@@ -112,7 +113,7 @@ export async function addPosition(clientId, tripId, input) {
     latitude: position.latitude,
     longitude: position.longitude,
     at: now,
-    edges: await learnSpeed(trip, state.last, position),
+    edges: await learnSpeed(trip, state.last, position, simulated),
   };
 
   const costing = costingFor(trip.vehicle);
@@ -136,6 +137,11 @@ export async function addPosition(clientId, tripId, input) {
       currentSeconds = current.durationSeconds;
     } catch (error) {
       if (error.code !== 'NO_ROUTE') throw error;
+    }
+    // Keep the arrival time honest: `durationSeconds` is the whole route at the speeds seen now.
+    const share = lineMetres(remaining) / lineMetres(line);
+    if (currentSeconds !== null && share > 0.05) {
+      state.route = { ...state.route, durationSeconds: Math.round(currentSeconds / Math.min(1, share)) };
     }
     const reason = offerReason({ currentSeconds, bestSeconds: best.durationSeconds, blockedAhead });
     // A report on a neighbouring road can leave the best route unchanged: nothing to offer then.
@@ -165,9 +171,10 @@ export async function acceptOffer(clientId, tripId, offerId) {
   return present(trip, state);
 }
 
-export async function endTrip(clientId, tripId) {
+export async function endTrip({ id: clientId, simulated }, tripId) {
   const trip = await ownTrip(clientId, tripId);
   await navigation.updateTrip(trip.id, { status: 'ended' });
+  if (simulated) await traffic.forgetTrip(trip.id);
   return { tripId, status: 'ended' };
 }
 

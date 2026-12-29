@@ -1,14 +1,18 @@
 import { pool } from '../../config/database/postgres.js';
 import { many, one } from './sql.js';
 
-export async function insertClient({ name, keyHash }, db = pool) {
+export async function insertClient({ name, keyHash, simulated = false }, db = pool) {
   return one(
-    await db.query('INSERT INTO nav_clients (name, key_hash) VALUES ($1, $2) RETURNING id, name', [name, keyHash]),
+    await db.query('INSERT INTO nav_clients (name, key_hash, simulated) VALUES ($1, $2, $3) RETURNING id, name', [
+      name,
+      keyHash,
+      simulated,
+    ]),
   );
 }
 
 export async function findClientByKeyHash(keyHash, db = pool) {
-  return one(await db.query('SELECT id, name FROM nav_clients WHERE key_hash = $1 AND active', [keyHash]));
+  return one(await db.query('SELECT id, name, simulated FROM nav_clients WHERE key_hash = $1 AND active', [keyHash]));
 }
 
 export async function insertTrip(trip, db = pool) {
@@ -28,6 +32,17 @@ export async function findTrip(clientId, tripId, { lock } = {}, db = pool) {
       clientId,
       tripId,
     ]),
+  );
+}
+
+/** For the traffic simulator: the trip a real vehicle most recently reported from. */
+export async function findLatestRealTrip(db = pool) {
+  return one(
+    await db.query(
+      `SELECT t.origin, t.state FROM nav_trips t JOIN nav_clients c ON c.id = t.client_id
+        WHERE t.status = 'active' AND NOT c.simulated AND t.updated_at > now() - interval '10 minutes'
+        ORDER BY t.updated_at DESC LIMIT 1`,
+    ),
   );
 }
 

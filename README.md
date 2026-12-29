@@ -59,8 +59,6 @@ docker compose --profile app exec backend node scripts/createApiKey.js "My compa
 
 Open <http://localhost:8080>, enter the key and press **Start GPS**.
 
-Phones allow GPS only on https or localhost, so testing on a phone needs an https tunnel or a deployment.
-
 ## Development
 
 ```powershell
@@ -70,6 +68,24 @@ docker compose --profile app up -d postgres redis
 In `backend`: `npm install`, `npm test`, `npm run lint`. In `frontend`: `npm install`, `npm test`, `npm run lint`,
 `npm run dev`. With the whole stack running, `node tests/e2e/nav.mjs http://localhost:8080 <key>` checks routing,
 live speeds and rerouting with made-up positions (about two minutes).
+
+### Simulated traffic
+
+One vehicle cannot make traffic, so a simulator can fake it for a demonstration. Start a trip in the app, then run:
+
+```powershell
+docker compose --profile app exec backend node scripts/simulate.js
+```
+
+Three made-up vehicles crawl along the road ahead of you. Within a few minutes the app should offer a way around.
+The app labels this traffic **SIMULATED**, and it disappears when the simulator stops (after 10 minutes, or Ctrl+C).
+Everyone on the server is affected, so do not run it where real drivers are routing.
+`--from lat,lng --to lat,lng` jams a chosen road instead.
+
+### Testing on a phone
+
+Phones allow GPS only over https. A tunnel to port 8080, for example `ngrok http 8080`, gives an https address.
+Anyone with that address can reach the app; it asks for a key. Close the tunnel afterwards.
 
 If the web server answers 502 after the backend container was recreated: `docker compose --profile app restart frontend`.
 

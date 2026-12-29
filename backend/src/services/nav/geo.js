@@ -51,6 +51,9 @@ export function nearestOnLine(point, line) {
   return best;
 }
 
+export const lineMetres = (line) =>
+  line.slice(1).reduce((sum, [lat, lng], i) => sum + metres({ latitude: line[i][0], longitude: line[i][1] }, { latitude: lat, longitude: lng }), 0);
+
 /** Up to `count` evenly spaced interior points, at least `spacing` metres of line apart. */
 export function viaPoints(line, count = 18, spacing = 400) {
   const along = [0];

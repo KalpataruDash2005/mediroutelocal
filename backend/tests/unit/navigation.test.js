@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { costingFor } from '../../src/services/nav/costing.js';
 import { decodePolyline, metres, nearestOnLine, viaPoints } from '../../src/services/nav/geo.js';
+import { stretchOf } from '../../src/services/nav/stretch.js';
 import { offerReason } from '../../src/services/nav/rerouteRule.js';
 import { encodeSpeed, openTrafficTar } from '../../src/services/nav/trafficTar.js';
 
@@ -89,5 +90,20 @@ describe('geometry', () => {
     const points = viaPoints([[22.3, 73.17], [22.3, 73.175], [22.3, 73.18], [22.3, 73.185], [22.3, 73.19]]);
     assert.ok(points.length >= 2);
     assert.ok(metres(points[0], points[1]) >= 400);
+  });
+});
+
+describe('simulator stretch', () => {
+  const line = [[22.3, 73.17], [22.3, 73.19]]; // about 2 km east
+
+  it('starts ahead, steps evenly and stops after its length', () => {
+    const points = stretchOf(line, { ahead: 300, length: 400, step: 100 });
+    assert.equal(points.length, 5);
+    assert.ok(Math.abs(metres({ latitude: 22.3, longitude: 73.17 }, points[0]) - 300) < 1);
+    assert.ok(Math.abs(metres(points[0], points.at(-1)) - 400) < 1);
+  });
+
+  it('uses a short road from its start', () => {
+    assert.equal(stretchOf(line, { ahead: 5000, length: 200, step: 100 })[0].longitude, 73.17);
   });
 });

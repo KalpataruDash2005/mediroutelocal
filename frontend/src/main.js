@@ -313,6 +313,13 @@ async function report(type) {
 
 let stopWatching = () => {};
 
+/** A phone that switches its screen off stops reporting GPS. */
+let screenLock = null;
+async function keepScreenOn() {
+  if (!state.watching || document.visibilityState !== 'visible') return;
+  screenLock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
+}
+
 function onFix(fix) {
   if (!state.watching) return;
   state.fix = fix;
@@ -328,12 +335,14 @@ function onFix(fix) {
 function toggleGps() {
   if (state.watching) {
     stopWatching();
+    screenLock?.release();
     Object.assign(state, { watching: false, fix: null, sent: null });
     return render();
   }
   const reason = unavailableReason();
   if (reason) return toast(reason);
   state.watching = true;
+  keepScreenOn();
   stopWatching = watchPosition(onFix, ({ denied, message }) => {
     toast(message);
     if (denied) toggleGps();
@@ -396,9 +405,11 @@ function renderGuide() {
   text('arrival-in', eta);
   text(
     'traffic-note',
-    traffic.liveRoadSegments
-      ? `Live traffic on ${traffic.liveRoadSegments} road segments; normal speeds elsewhere.`
-      : 'No live traffic yet: time is based on normal road speeds.'
+    traffic.simulatedRoadSegments
+      ? `SIMULATED traffic on ${traffic.simulatedRoadSegments} road segments: a test, not real.`
+      : traffic.liveRoadSegments
+        ? `Live traffic on ${traffic.liveRoadSegments} road segments; normal speeds elsewhere.`
+        : 'No live traffic yet: time is based on normal road speeds.'
   );
   const message = warning();
   show('warning', Boolean(message));
@@ -500,6 +511,7 @@ function wire() {
     clearTimeout(typing);
     typing = setTimeout(loadHospitals, 300);
   });
+  document.addEventListener('visibilitychange', keepScreenOn);
   byId('btn-gps').addEventListener('click', toggleGps);
   byId('btn-end').addEventListener('click', endTrip);
   byId('offer-accept').addEventListener('click', acceptOffer);

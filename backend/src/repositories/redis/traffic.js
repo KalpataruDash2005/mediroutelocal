@@ -6,11 +6,11 @@ const INDEX = 'nav:edges';
 const keyFor = (edgeId) => `nav:edge:${edgeId}`;
 
 /** One entry per trip and edge, so a single vehicle cannot count twice. */
-export async function addSample(edgeIds, tripId, kph, now = Date.now()) {
+export async function addSample(edgeIds, tripId, { kph, simulated }, now = Date.now()) {
   if (!edgeIds.length) return;
   const multi = getRedis().multi();
   for (const edgeId of edgeIds) {
-    multi.hset(keyFor(edgeId), tripId, `${kph}:${now}`).expire(keyFor(edgeId), SAMPLE_TTL_SECONDS);
+    multi.hset(keyFor(edgeId), tripId, `${kph}:${now}:${simulated ? 1 : 0}`).expire(keyFor(edgeId), SAMPLE_TTL_SECONDS);
   }
   multi.sadd(INDEX, ...edgeIds);
   await multi.exec();
@@ -21,8 +21,9 @@ export async function getSamples(edgeId, now = Date.now()) {
   return values
     .map((value) => value.split(':').map(Number))
     .filter(([, at]) => now - at < SAMPLE_TTL_SECONDS * 1000)
-    .map(([kph]) => kph);
+    .map(([kph, , simulated]) => ({ kph, simulated: simulated === 1 }));
 }
 
+export const removeSample = (edgeId, tripId) => getRedis().hdel(keyFor(edgeId), tripId);
 export const sampledEdges = () => getRedis().smembers(INDEX);
 export const forgetEdge = (edgeId) => getRedis().srem(INDEX, edgeId);

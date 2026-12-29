@@ -29,9 +29,12 @@ Rerouting, decided on each position:
 - Every 30 s, or at once when a block is reported ahead: an `offer` with `reason` `faster` (saves at least
   60 s and 10%) or `blocked_ahead`. It applies only after `accept`.
 - Fixes with accuracy worse than 100 m are ignored.
+- At each re-check `route.durationSeconds` is updated to the whole route at the current speeds, so the arrival
+  time follows the traffic.
 
 Traffic comes only from vehicles using this API: a road gets a live speed once `TRAFFIC_MIN_VEHICLES` (2)
 different trips reported it in the last 10 minutes. Elsewhere normal road speeds apply.
+`traffic.simulatedRoadSegments` counts roads whose speed includes made-up data from the simulator; show it as such.
 
 Success is `{ "data": ... }`. Errors are `{ "success": false, "error": { "code", "message", "details" }, "requestId" }`:
 `VALIDATION_ERROR` (400), `UNAUTHENTICATED` (401), `NOT_FOUND` (404), `CONFLICT` (409), `NO_ROUTE` (422),

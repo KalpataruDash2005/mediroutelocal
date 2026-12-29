@@ -14,20 +14,20 @@ export function navigationRoutes(limits) {
 
   const handle = (method, path, schema, work, status = 200) =>
     router[method](path, validateRequest(schema), async (req, res) => {
-      res.status(status).json({ data: await work(req.navClient.id, req.validated) });
+      res.status(status).json({ data: await work(req.navClient.id, req.validated, req.navClient) });
     });
 
   handle('get', '/hospitals', schemas.hospitals, (_client, { query }) => findHospitals(query));
   handle('post', '/route', schemas.route, (_client, { body }) => trips.planRoute(body));
   handle('post', '/trips', schemas.route, (client, { body }) => trips.startTrip(client, body), 201);
   handle('get', '/trips/:id', schemas.byId, (client, { params }) => trips.getTrip(client, params.id));
-  handle('post', '/trips/:id/positions', schemas.position, (client, { params, body }) =>
+  handle('post', '/trips/:id/positions', schemas.position, (_id, { params, body }, client) =>
     trips.addPosition(client, params.id, body),
   );
   handle('post', '/trips/:id/accept', schemas.accept, (client, { params, body }) =>
     trips.acceptOffer(client, params.id, body.offerId),
   );
-  handle('post', '/trips/:id/end', schemas.byId, (client, { params }) => trips.endTrip(client, params.id));
+  handle('post', '/trips/:id/end', schemas.byId, (_id, { params }, client) => trips.endTrip(client, params.id));
   handle('post', '/reports', schemas.report, (client, { body }) => trips.addReport(client, body), 201);
   handle('get', '/reports', schemas.reportArea, (_client, { query }) => trips.listReports(query));
   handle('delete', '/reports/:id', schemas.byId, (client, { params }) => trips.removeReport(client, params.id));

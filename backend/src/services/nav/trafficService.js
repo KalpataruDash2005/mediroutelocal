@@ -3,7 +3,7 @@ import * as samples from '../../repositories/redis/traffic.js';
 import { logger } from '../../utils/logger.js';
 import { openTrafficTar } from './trafficTar.js';
 
-const live = new Set(); // edges currently carrying one of our speeds
+const live = new Map(); // edges carrying one of our speeds -> whether any of it is simulated
 let tar;
 
 function file() {
@@ -31,23 +31,30 @@ export const edgeSpeed = (values, minVehicles = env.TRAFFIC_MIN_VEHICLES) =>
 
 async function apply(edgeId) {
   const values = await samples.getSamples(edgeId);
-  const kph = edgeSpeed(values);
+  const kph = edgeSpeed(values.map((value) => value.kph));
   if (kph !== null) {
-    if (file()?.write(edgeId, kph)) live.add(String(edgeId));
+    if (file()?.write(edgeId, kph)) live.set(String(edgeId), values.some((value) => value.simulated));
   } else if (live.delete(String(edgeId))) {
     file()?.write(edgeId, null);
   }
   if (!values.length) await samples.forgetEdge(edgeId);
 }
 
-export async function recordSpeed(edgeIds, tripId, kph) {
-  await samples.addSample(edgeIds, tripId, Math.round(kph));
+export async function recordSpeed(edgeIds, tripId, { kph, simulated }) {
+  await samples.addSample(edgeIds, tripId, { kph: Math.round(kph), simulated });
   for (const edgeId of edgeIds) await apply(edgeId);
+}
+
+/** Takes one trip's speeds off the roads at once. */
+export async function forgetTrip(tripId) {
+  for (const edgeId of await samples.sampledEdges()) {
+    if (await samples.removeSample(edgeId, tripId)) await apply(edgeId);
+  }
 }
 
 /** Drops speeds that have gone stale. */
 export async function sweep() {
-  for (const edgeId of new Set([...(await samples.sampledEdges()), ...live])) await apply(edgeId);
+  for (const edgeId of new Set([...(await samples.sampledEdges()), ...live.keys()])) await apply(edgeId);
 }
 
 /** At start-up the file may hold speeds from before a restart: clear it, then re-apply what is fresh. */
@@ -57,4 +64,8 @@ export async function reset() {
   await sweep();
 }
 
-export const status = () => ({ enabled: Boolean(file()), liveRoadSegments: live.size });
+export const status = () => ({
+  enabled: Boolean(file()),
+  liveRoadSegments: live.size,
+  simulatedRoadSegments: [...live.values()].filter(Boolean).length,
+});
