@@ -5,7 +5,7 @@
 <h1 align="center">MediRoute</h1>
 
 <p align="center">
-  Get the patient to a hospital that can treat them <em>and has agreed to receive them</em>.
+  Get the patient to a hospital that can treat them <em>and has agreed to receive them.</em>
 </p>
 
 MediRoute helps a paramedic choose a receiving hospital and guides the ambulance driver there. It filters out
