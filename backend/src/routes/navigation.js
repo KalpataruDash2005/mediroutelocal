@@ -3,6 +3,7 @@ import { apiKey } from '../middlewares/apiKey.js';
 import { rateLimiter } from '../middlewares/rateLimiter.js';
 import { validateRequest } from '../middlewares/validateRequest.js';
 import { findHospitals } from '../services/nav/hospitals.js';
+import * as tomtom from '../services/nav/tomtomClient.js';
 import * as trips from '../services/nav/tripService.js';
 import * as schemas from '../validators/navigation.js';
 
@@ -30,6 +31,16 @@ export function navigationRoutes(limits) {
   handle('post', '/trips/:id/end', schemas.byId, (_id, { params }, client) => trips.endTrip(client, params.id));
   handle('post', '/reports', schemas.report, (client, { body }) => trips.addReport(client, body), 201);
   handle('get', '/traffic', schemas.reportArea, (_client, { query }) => trips.listTraffic(query));
+  handle('get', '/incidents', schemas.reportArea, (_client, { query }) => tomtom.incidents(query));
+  router.get('/traffic/tiles/:z/:x/:y.png', async (req, res) => {
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const y = Number(req.params.y);
+    if (![z, x, y].every((n) => Number.isInteger(n) && n >= 0) || z > 22) return res.status(400).end();
+    const tile = await tomtom.flowTile(z, x, y);
+    if (!tile) return res.status(204).end();
+    res.set('Cache-Control', 'public, max-age=30').type('image/png').send(tile);
+  });
   handle('get', '/reports', schemas.reportArea, (_client, { query }) => trips.listReports(query));
   handle('delete', '/reports/:id', schemas.byId, (client, { params }) => trips.removeReport(client, params.id));
   return router;

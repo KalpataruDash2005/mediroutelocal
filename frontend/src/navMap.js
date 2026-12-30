@@ -16,10 +16,41 @@ const BEHIND = { color: '#8a9aa8', weight: 6, opacity: 0.8 };
 const icon = (element, size) =>
   L.divIcon({ html: element, className: 'drv-marker', iconSize: [size, size] });
 
-export function createNavMap(container) {
+export function createNavMap(container, { getKey = () => '' } = {}) {
   // The attribution is in the page: inside a turned map it would leave the screen.
   const map = L.map(container, { zoomControl: false, attributionControl: false }).setView(HOME, 13);
   L.tileLayer(TILE_URL, { maxZoom: 19 }).addTo(map);
+  const LiveFlowLayer = L.TileLayer.extend({
+    createTile(coords, done) {
+      const tile = document.createElement('img');
+      tile.alt = '';
+      const key = getKey();
+      if (!key) {
+        queueMicrotask(() => done(null, tile));
+        return tile;
+      }
+      fetch(`/v1/nav/traffic/tiles/${coords.z}/${coords.x}/${coords.y}.png`, {
+        headers: { 'X-API-Key': key }
+      })
+        .then((res) => (res.status === 200 ? res.blob() : null))
+        .then((blob) => {
+          if (!blob) return done(null, tile);
+          const url = URL.createObjectURL(blob);
+          tile.onload = () => {
+            URL.revokeObjectURL(url);
+            done(null, tile);
+          };
+          tile.onerror = () => {
+            URL.revokeObjectURL(url);
+            done(null, tile);
+          };
+          tile.src = url;
+        })
+        .catch(() => done(null, tile));
+      return tile;
+    }
+  });
+  const liveFlow = new LiveFlowLayer('', { maxZoom: 19, opacity: 0.85 }).addTo(map);
   const screen = container.parentElement;
 
   const casing = L.polyline([], { color: '#fff', weight: 11 }).addTo(map);
@@ -29,6 +60,7 @@ export function createNavMap(container) {
   const traffic = L.layerGroup().addTo(map);
   const offered = L.polyline([], { color: '#0b2a44', weight: 5, dashArray: '8 10' }).addTo(map);
   const blocks = L.layerGroup().addTo(map);
+  const incidents = L.layerGroup().addTo(map);
   const arrow = h('span', { class: 'drv-arrow' });
   const spread = L.circle(HOME, { radius: 0, weight: 1, color: '#0f8b8d', fillOpacity: 0.12 });
   const unit = L.marker(HOME, {
@@ -44,8 +76,10 @@ export function createNavMap(container) {
   /** Padding that keeps the route out from under the instruction and status cards. */
   function clearOfCards() {
     const { clientWidth, clientHeight } = screen;
-    const card = document.querySelector('.drv-turn:not(.hidden)').getBoundingClientRect();
-    const status = document.querySelector('.drv-live').getBoundingClientRect();
+    const cardEl = document.querySelector('.drv-turn:not(.hidden)');
+    const statusEl = document.querySelector('.drv-live');
+    const card = cardEl?.getBoundingClientRect() ?? { right: 0, bottom: 90, width: 0 };
+    const status = statusEl?.getBoundingClientRect() ?? { top: clientHeight - 90 };
     // A narrow card sits beside the route; a full-width one sits above it.
     return card.width < clientWidth / 2
       ? { paddingTopLeft: [card.right + 30, 90], paddingBottomRight: [110, 170] }
@@ -103,6 +137,20 @@ export function createNavMap(container) {
   let follow = true;
   let framed = '';
   let position = null;
+  let lastDriving = false;
+  let lastHasPath = false;
+  let lastRoads = null;
+  let lastReports = null;
+  let lastIncidents = null;
+
+  const resize = () => {
+    if (bearing !== null) face(bearing);
+    else map.invalidateSize({ animate: false });
+    if (follow && position) centreOn(position, Math.max(map.getZoom(), FOLLOW_ZOOM));
+  };
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(screen);
+  else window.addEventListener('resize', resize);
+
   map.on('dragstart', () => (follow = false));
   // Dragging and pinching only work on an upright map, so touching it goes back to north up.
   for (const type of ['pointerdown', 'wheel']) {
@@ -127,6 +175,8 @@ export function createNavMap(container) {
     show(scene) {
       const { path, key, driving } = scene;
       position = scene.position;
+      lastDriving = Boolean(driving);
+      lastHasPath = Boolean(path);
       place(unit, position);
       place(spread, scene.accuracy ? position : null);
       if (scene.accuracy) spread.setRadius(scene.accuracy);
@@ -143,17 +193,35 @@ export function createNavMap(container) {
       ahead.setLatLngs(rest.map(latLng));
       offered.setLatLngs(scene.offer ?? []);
 
-      traffic.clearLayers();
-      for (const road of scene.roads) {
-        L.polyline(road.path, { color: TRAFFIC[road.level], weight: 5 }).addTo(traffic);
+      if (scene.roads !== lastRoads) {
+        lastRoads = scene.roads;
+        traffic.clearLayers();
+        for (const road of scene.roads) {
+          L.polyline(road.path, { color: TRAFFIC[road.level], weight: 5 }).addTo(traffic);
+        }
       }
 
-      blocks.clearLayers();
-      for (const report of scene.reports) {
-        L.circleMarker(latLng(report), { radius: 9, color: '#fff', weight: 3, fillOpacity: 1 })
-          .setStyle({ fillColor: '#d93a45' })
-          .bindTooltip(h('span', null, report.type.replace('_', ' ')))
-          .addTo(blocks);
+      if (scene.reports !== lastReports) {
+        lastReports = scene.reports;
+        blocks.clearLayers();
+        for (const report of scene.reports) {
+          L.circleMarker(latLng(report), { radius: 9, color: '#fff', weight: 3, fillOpacity: 1 })
+            .setStyle({ fillColor: '#d93a45' })
+            .bindTooltip(h('span', null, report.type.replace('_', ' ')))
+            .addTo(blocks);
+        }
+      }
+
+      if (scene.incidents !== lastIncidents) {
+        lastIncidents = scene.incidents;
+        incidents.clearLayers();
+        for (const item of scene.incidents ?? []) {
+          const label = item.from ? `${item.description} (${item.from})` : item.description;
+          L.circleMarker(latLng(item), { radius: 8, color: '#fff', weight: 2, fillOpacity: 0.95 })
+            .setStyle({ fillColor: '#f08c00' })
+            .bindTooltip(h('span', null, label))
+            .addTo(incidents);
+        }
       }
 
       // A new route shows the whole trip once; driving then follows the vehicle.
@@ -178,9 +246,11 @@ export function createNavMap(container) {
     },
     zoomIn: () => map.zoomIn(),
     zoomOut: () => map.zoomOut(),
+    refreshTrafficTiles: () => liveFlow.redraw(),
     recentre() {
       follow = true;
-      if (position) centreOn(position, FOLLOW_ZOOM);
+      if (lastDriving && lastHasPath && position) face(position.heading ?? 0);
+      if (position) centreOn(position, Math.max(map.getZoom(), FOLLOW_ZOOM));
     }
   };
 }

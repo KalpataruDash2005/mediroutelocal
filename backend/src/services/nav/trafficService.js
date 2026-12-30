@@ -29,11 +29,25 @@ export function median(values) {
 export const edgeSpeed = (values, minVehicles = env.TRAFFIC_MIN_VEHICLES) =>
   values.length >= minVehicles ? median(values) : null;
 
+/** Picks the speed an edge gets, keeping real-trip consensus isolated from simulated samples. */
+export function selectEdgeSpeed(values, minVehicles = env.TRAFFIC_MIN_VEHICLES) {
+  const realKph = edgeSpeed(
+    values.filter((value) => !value.simulated).map((value) => value.kph),
+    minVehicles,
+  );
+  if (realKph !== null) return { kph: realKph, simulated: false };
+  const simKph = edgeSpeed(
+    values.filter((value) => value.simulated).map((value) => value.kph),
+    minVehicles,
+  );
+  return simKph !== null ? { kph: simKph, simulated: true } : null;
+}
+
 async function apply(edgeId) {
   const values = await samples.getSamples(edgeId);
-  const kph = edgeSpeed(values.map((value) => value.kph));
-  if (kph !== null) {
-    if (file()?.write(edgeId, kph)) live.set(String(edgeId), { kph, simulated: values.some((value) => value.simulated) });
+  const chosen = selectEdgeSpeed(values);
+  if (chosen !== null) {
+    if (file()?.write(edgeId, chosen.kph)) live.set(String(edgeId), chosen);
   } else if (live.delete(String(edgeId))) {
     file()?.write(edgeId, null);
   }

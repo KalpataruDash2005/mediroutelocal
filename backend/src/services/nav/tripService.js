@@ -5,6 +5,7 @@ import { logger } from '../../utils/logger.js';
 import { costingFor } from './costing.js';
 import { lineMetres, metres, nearestOnLine, viaPoints } from './geo.js';
 import { BLOCK_NEAR_M, OFF_ROUTE_FIXES, OFF_ROUTE_M, RECHECK_MS, offerReason } from './rerouteRule.js';
+import * as tomtom from './tomtomClient.js';
 import * as traffic from './trafficService.js';
 import * as router from './valhallaClient.js';
 
@@ -30,12 +31,23 @@ function areaAround(...points) {
 const trafficNote = () => {
   const { enabled, liveRoadSegments, simulatedRoadSegments } = traffic.status();
   return {
-    liveTraffic: enabled,
+    liveTraffic: enabled || tomtom.enabled(),
+    externalTraffic: tomtom.enabled(),
     liveRoadSegments,
     simulatedRoadSegments,
-    note: 'Roads without recent vehicle data use normal road speeds.',
+    note: tomtom.enabled()
+      ? 'Live traffic and incidents active across India.'
+      : 'Roads without recent vehicle data use normal road speeds.',
   };
 };
+
+async function activeBlocks(area) {
+  const [reports, external] = await Promise.all([
+    navigation.listActiveReports(area),
+    tomtom.blockingIncidents(area),
+  ]);
+  return [...reports, ...external];
+}
 
 /** Fastest route that avoids reported blocks; if none exists, says that the blocks were ignored. */
 async function bestRoute(from, to, costing, blocks) {
@@ -48,7 +60,7 @@ async function bestRoute(from, to, costing, blocks) {
 }
 
 export async function planRoute({ origin, destination, vehicle }) {
-  const blocks = await navigation.listActiveReports(areaAround(origin, destination));
+  const blocks = await activeBlocks(areaAround(origin, destination));
   const route = await bestRoute(origin, destination, costingFor(vehicle), blocks);
   return { ...route, traffic: trafficNote() };
 }
@@ -117,7 +129,7 @@ export async function addPosition({ id: clientId, simulated }, tripId, input) {
   };
 
   const costing = costingFor(trip.vehicle);
-  const blocks = await navigation.listActiveReports(areaAround(position, trip.destination));
+  const blocks = await activeBlocks(areaAround(position, trip.destination));
   const remaining = [[position.latitude, position.longitude], ...line.slice(nearest.segment + 1)];
   const blockedAhead =
     !state.route.blocksIgnored && blocks.some((b) => nearestOnLine(b, remaining).distance < BLOCK_NEAR_M);

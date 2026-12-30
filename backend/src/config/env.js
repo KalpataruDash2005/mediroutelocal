@@ -29,6 +29,8 @@ const schema = z.object({
     .string()
     .min(1)
     .default(fileURLToPath(new URL('../../../routing-data/valhalla/hospitals.geojsonseq', import.meta.url))),
+  // Optional TomTom API key for pan-India real-time traffic flow & incidents.
+  TOMTOM_API_KEY: z.string().min(1).optional(),
 });
 
 // Empty strings (e.g. `VAR=` in .env or compose) count as unset.

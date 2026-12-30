@@ -56,13 +56,14 @@ const state = {
   keepUntil: 0,
   reports: [],
   reportsAt: 0,
+  incidents: [],
   roads: [],
   roadsAt: 0,
   heading: 0,
   listedFrom: null
 };
 const api = createApi(() => state.key);
-const map = createNavMap(byId('nav-map'));
+const map = createNavMap(byId('nav-map'), { getKey: () => state.key });
 
 /** Trip calls run one at a time, so a late answer cannot undo a newer one. */
 let queue = Promise.resolve();
@@ -285,8 +286,14 @@ async function loadHospitals() {
 async function loadReports() {
   state.reportsAt = Date.now();
   if (!state.key) return;
+  const bounds = new URLSearchParams(map.bounds());
   try {
-    state.reports = await api('GET', `/reports?${new URLSearchParams(map.bounds())}`);
+    const [reports, incidents] = await Promise.all([
+      api('GET', `/reports?${bounds}`),
+      api('GET', `/incidents?${bounds}`).catch(() => state.incidents)
+    ]);
+    state.reports = reports;
+    state.incidents = incidents;
     state.online = true;
     render();
   } catch (error) {
@@ -333,7 +340,11 @@ let stopWatching = () => {};
 let screenLock = null;
 async function keepScreenOn() {
   if (!state.watching || document.visibilityState !== 'visible') return;
+  if (screenLock && !screenLock.released) return;
   screenLock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
+  screenLock?.addEventListener('release', () => {
+    screenLock = null;
+  });
 }
 
 function onFix(fix) {
@@ -351,7 +362,8 @@ function onFix(fix) {
 function toggleGps() {
   if (state.watching) {
     stopWatching();
-    screenLock?.release();
+    screenLock?.release().catch(() => {});
+    screenLock = null;
     Object.assign(state, { watching: false, fix: null, sent: null });
     return render();
   }
@@ -456,6 +468,7 @@ function renderMap() {
     hospital: trip ? hospital : null,
     offer: visibleOffer()?.route.geometry,
     reports: state.reports,
+    incidents: state.incidents,
     roads: state.roads
   });
 }
@@ -500,6 +513,8 @@ function wire() {
     await resume();
     loadHospitals();
     loadReports();
+    loadTraffic();
+    map.refreshTrafficTiles();
   });
   byId('btn-key').addEventListener('click', () => askKey());
   byId('btn-vehicle').addEventListener('click', () => {
