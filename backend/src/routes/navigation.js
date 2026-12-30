@@ -69,6 +69,7 @@ export function navigationRoutes(limits) {
   router.post('/drivers/register', async (req, res) => {
     const name = String(req.body?.name ?? '').trim();
     const phone = String(req.body?.phone ?? '').trim();
+    const email = String(req.body?.email ?? '').trim().toLowerCase() || null;
     const password = String(req.body?.password ?? '');
     if (!name || !phone || password.length < 4) {
       throw invalid('Name, phone/ID, and password (min 4 chars) are required.');
@@ -78,6 +79,7 @@ export function navigationRoutes(limits) {
     const driver = await vehiclesRepo.createDriver({
       name,
       phone,
+      email,
       passwordHash: await hashPassword(password),
     });
     res.status(201).json({ data: { driver, vehicles: [] } });
@@ -92,10 +94,18 @@ export function navigationRoutes(limits) {
     const vehicles = await vehiclesRepo.listVehicles(driver.id);
     res.json({
       data: {
-        driver: { id: driver.id, name: driver.name, phone: driver.phone },
+        driver: { id: driver.id, name: driver.name, phone: driver.phone, email: driver.email ?? null },
         vehicles,
       },
     });
+  });
+
+  router.get('/vehicles/summary', async (req, res) => {
+    const isAdmin = req.navClient.role === 'admin' || req.context?.role === 'SUPERADMIN';
+    if (!isAdmin) {
+      throw forbidden('Superadmin access is required.');
+    }
+    res.json({ data: await vehiclesRepo.getFleetSummary() });
   });
 
   router.get('/vehicles', async (req, res) => {
@@ -154,9 +164,23 @@ export function navigationRoutes(limits) {
   handle('post', '/trips/:id/accept', schemas.accept, (client, { params, body }, _nc, ctx) =>
     trips.acceptOffer(client, params.id, body.offerId, ctx),
   );
-  handle('post', '/trips/:id/end', schemas.byId, (_id, { params }, client, ctx) =>
-    trips.endTrip(client, params.id, ctx),
-  );
+  handle('post', '/trips/:id/end', schemas.byId, async (_id, { params, body }, client, ctx) => {
+    const trip = await trips.getTrip(client, params.id, ctx).catch(() => null);
+    const ended = await trips.endTrip(client, params.id, ctx);
+    const vehicleId = typeof body?.vehicleId === 'string' && body.vehicleId.trim() ? body.vehicleId.trim() : null;
+    if (vehicleId && trip?.route) {
+      const opt = trip.route.optimization;
+      await vehiclesRepo
+        .recordVehicleTripCompletion(vehicleId, {
+          distanceKm: trip.route.distanceKm ?? 0,
+          durationSeconds: trip.route.durationSeconds ?? 0,
+          fuelLiters: opt?.fuelLiters ?? (trip.route.distanceKm ? trip.route.distanceKm / 7.5 : 0),
+          co2Kg: opt?.co2Kg ?? (trip.route.distanceKm ? (trip.route.distanceKm / 7.5) * 2.68 : 0),
+        })
+        .catch(() => {});
+    }
+    return ended;
+  });
   handle('post', '/trips/:id/share', schemas.byId, (client, { params }) => trips.shareTrip(client, params.id));
   handle('post', '/reports', schemas.report, (client, { body }, _nc, ctx) => trips.addReport(client, body, ctx), 201);
   handle('get', '/traffic', schemas.reportArea, (_client, { query }) => trips.listTraffic(query));

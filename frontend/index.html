@@ -174,15 +174,15 @@
           </div>
         </header>
 
-        <aside class="mr-admin-left" aria-label="Fleet Monitor">
+        <aside class="mr-admin-left" aria-label="Registered Vehicles">
           <div class="mr-admin-pane-head">
-            <h2>Fleet Monitor</h2>
+            <h2>Registered Vehicles</h2>
             <button id="btn-admin-refresh" type="button" class="mr-btn-ghost mr-btn-sm">Refresh</button>
           </div>
           <label class="mr-search-box">
             <i data-lucide="search" aria-hidden="true"></i>
-            <span class="sr-only">Search vehicles</span>
-            <input id="admin-search-input" type="search" placeholder="Search trip ID, vehicle, coords" autocomplete="off" />
+            <span class="sr-only">Search registered vehicles</span>
+            <input id="admin-search-input" type="search" placeholder="Search vehicle no., driver, phone, email" autocomplete="off" />
           </label>
           <div class="mr-chip-row" role="group" aria-label="Filter fleet status">
             <button type="button" class="mr-chip is-active" data-admin-status="all">All</button>
@@ -192,18 +192,18 @@
           <ul id="admin-fleet-list" class="mr-list mr-admin-scroll"></ul>
         </aside>
 
-        <aside class="mr-admin-right" aria-label="Vehicle & Fleet Telemetry">
+        <aside class="mr-admin-right" aria-label="Vehicle &amp; Efficiency Metrics">
           <div class="mr-admin-pane-head">
-            <h2>Live Telemetry</h2>
+            <h2>Vehicle &amp; Efficiency</h2>
           </div>
           <div id="admin-selected-empty" class="mr-empty">
-            <p>Select any vehicle from Fleet Monitor or click a marker on the map to inspect its live route, ETA, fuel, and hurdles.</p>
+            <p>Select any registered vehicle to inspect driver phone, email, completed trips, distance run, and fuel efficiency.</p>
           </div>
           <div id="admin-selected-details" class="hidden">
             <dl id="admin-selected-dl" class="mr-dl"></dl>
           </div>
           <div class="mr-section-block">
-            <h3>Fleet KPIs</h3>
+            <h3>Registered Fleet Metrics</h3>
             <div id="admin-kpi-grid" class="mr-stats-grid"></div>
           </div>
         </aside>
@@ -568,6 +568,10 @@
           <label id="drv-name-field" class="mr-field hidden">
             <span>Full Name</span>
             <input id="drv-name" type="text" placeholder="Driver Name" autocomplete="name" />
+          </label>
+          <label id="drv-email-field" class="mr-field hidden">
+            <span>Email ID</span>
+            <input id="drv-email" type="email" placeholder="driver@example.com" autocomplete="email" />
           </label>
           <label class="mr-field">
             <span>Phone / Driver ID</span>

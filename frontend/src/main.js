@@ -56,6 +56,7 @@ const state = {
   vehicleSentAt: 0,
   driverAuthMode: 'login',
   fleetVehicles: [],
+  fleetSummary: null,
   clientRole: 'driver',
   mode: 'driver',
   themePref: saved('theme') ?? 'auto',
@@ -577,6 +578,7 @@ function renderDriverModal() {
   if (!loggedIn) {
     const isReg = state.driverAuthMode === 'register';
     show('drv-name-field', isReg);
+    show('drv-email-field', isReg);
     text('driver-auth-submit', isReg ? 'Register Driver' : 'Login');
     for (const btn of document.querySelectorAll('[data-drv-auth]')) {
       btn.classList.toggle('is-active', btn.dataset.drvAuth === state.driverAuthMode);
@@ -903,7 +905,9 @@ async function endTrip() {
   if (!confirmed) return;
   serial(async () => {
     try {
-      await api('POST', `/trips/${trip.tripId}/end`);
+      await api('POST', `/trips/${trip.tripId}/end`, {
+        vehicleId: state.activeVehicle?.id ?? null
+      });
     } catch (error) {
       if (error.status !== 404) return fail(error);
     }
@@ -1111,33 +1115,19 @@ async function loadFleet({ force = false } = {}) {
   state.fleetAt = Date.now();
   state.fleetLoading = !state.fleetOverview;
   try {
-    if (state.token && (state.user?.role === 'ORGANIZATION_ADMIN' || state.user?.role === 'SUPER_ADMIN')) {
-      const overview = await fleetApi('GET', '/overview');
-      state.fleetOverview = overview;
-      state.fleetError = null;
-      state.fleetTrips = overview.ambulances
-        .map((a) => a.activeTrip)
-        .filter(Boolean);
-      state.online = true;
-      if (state.selectedAmbulanceId && !overview.ambulances.some((a) => a.id === state.selectedAmbulanceId)) {
-        state.selectedAmbulanceId = null;
-      }
-      renderAdminMetrics();
-    } else if (state.key) {
-      const [trips, vehicles] = await Promise.all([
-        api('GET', '/trips'),
-        api('GET', '/vehicles').catch(() => [])
+    if (state.key || (state.token && (state.user?.role === 'ORGANIZATION_ADMIN' || state.user?.role === 'SUPER_ADMIN'))) {
+      const [vehicles, summary] = await Promise.all([
+        api('GET', '/vehicles').catch(() => []),
+        api('GET', '/vehicles/summary').catch(() => null)
       ]);
-      state.fleetTrips = Array.isArray(trips) ? trips : [];
       state.fleetVehicles = Array.isArray(vehicles) ? vehicles : [];
+      state.fleetSummary = summary;
+      state.fleetTrips = [];
+      state.fleetOverview = null;
       state.fleetError = null;
       state.online = true;
     }
     if (state.clientRole === 'admin' && state.mode === 'control') renderSuperadminShell();
-    if (state.activePanel === 'trips') renderControlFleetList();
-    if (state.activePanel === 'search') renderControlSearch();
-    if (state.activePanel === 'navigation') renderControlNavDetails();
-    if (state.activePanel === 'history') refreshStats();
     renderMap();
   } catch (error) {
     state.fleetError = error.message;
@@ -2138,55 +2128,19 @@ function renderDriverNavigation() {
 
 function renderMap() {
   if (state.mode === 'control') {
-    if (state.fleetOverview?.ambulances?.length) {
-      const visibleAmbulances = filteredFleetAmbulances();
-      const selectedAmb = visibleAmbulances.find((a) => a.id === state.selectedAmbulanceId) ?? null;
-      const ambulances = visibleAmbulances.map((a) => ({
-        id: a.id,
-        displayName: a.displayName,
-        status: a.operationalStatus,
-        gpsFreshness: a.gps?.freshness ?? 'unavailable',
-        lat: a.gps?.latitude ?? a.activeTrip?.origin?.latitude ?? null,
-        lng: a.gps?.longitude ?? a.activeTrip?.origin?.longitude ?? null,
-        route: a.activeTrip?.route ?? null,
-        destination: a.activeTrip?.destination ?? null,
-        hasDeviation: Boolean(a.hasRouteDeviation),
-        hasIncident: Boolean(a.hasIncidentReported),
-        etaLabel: a.activeTrip?.etaSeconds ? duration(a.activeTrip.etaSeconds) : a.operationalStatus
-      }));
-
-      map.show({
-        key: selectedAmb ? `ctrl:${selectedAmb.id}` : 'ctrl:fleet',
-        path: null,
-        position: null,
-        accuracy: null,
-        driving: false,
-        hospital: null,
-        offer: null,
-        reports: state.fleetOverview?.incidents ?? state.reports,
-        incidents: state.incidents,
-        roads: state.roads,
-        ambulances,
-        selectedAmbulanceId: state.selectedAmbulanceId ?? ''
-      });
-      return;
-    }
-
     const selectedVeh = state.fleetVehicles.find((v) => v.id === state.selectedTripId || v.id === state.selectedAmbulanceId) ?? null;
     const ambulances = state.fleetVehicles
-      .filter((v) => v.lastLatitude != null && v.lastLongitude != null)
+      .filter((v) => v.dutyEnabled && v.lastLatitude != null && v.lastLongitude != null)
       .map((v) => ({
         id: v.id,
         tripId: v.id,
-        shortId: v.vehicleCode,
-        displayName: `${v.vehicleCode} · ${v.callSign}`,
-        status: v.dutyEnabled ? 'active' : 'ended',
-        gpsFreshness: v.dutyEnabled ? 'live' : 'unavailable',
+        shortId: v.callSign || v.vehicleCode,
+        displayName: `${v.callSign} (${v.vehicleCode})`,
+        status: 'active',
+        gpsFreshness: 'live',
         lat: v.lastLatitude,
         lng: v.lastLongitude,
-        etaLabel: v.dutyEnabled
-          ? (v.lastSpeedKph != null ? `${Math.round(v.lastSpeedKph)} km/h` : 'On Duty')
-          : 'Off Duty'
+        etaLabel: v.lastSpeedKph != null ? `${Math.round(v.lastSpeedKph)} km/h` : 'Running'
       }));
 
     map.show({
@@ -2197,9 +2151,9 @@ function renderMap() {
       driving: false,
       hospital: null,
       offer: null,
-      reports: state.reports,
-      incidents: state.incidents,
-      roads: state.roads,
+      reports: [],
+      incidents: [],
+      roads: [],
       ambulances,
       selectedAmbulanceId: state.selectedTripId ?? state.selectedAmbulanceId ?? ''
     });
@@ -2235,20 +2189,20 @@ let lastAdminFleetKey = '';
 function renderSuperadminShell() {
   const vehicles = state.fleetVehicles ?? [];
   const onDutyCount = vehicles.filter((v) => v.dutyEnabled).length;
-  const offDutyCount = vehicles.length - onDutyCount;
-  const liveGpsCount = vehicles.filter((v) => v.dutyEnabled && v.lastLatitude != null && v.lastLongitude != null).length;
-  text('admin-fleet-pill', `On Duty: ${onDutyCount} · Registered: ${vehicles.length}`);
+  const summary = state.fleetSummary;
+  const regDrivers = summary?.registeredDriversCount ?? new Set(vehicles.map((v) => v.driverId).filter(Boolean)).size;
+  text('admin-fleet-pill', `Drivers: ${regDrivers} · Live: ${onDutyCount} · Vehicles: ${vehicles.length}`);
 
   const q = state.adminQuery.trim().toLowerCase();
   const filtered = vehicles.filter((v) => {
     if (state.adminStatusFilter === 'active' && !v.dutyEnabled) return false;
     if (state.adminStatusFilter === 'inactive' && v.dutyEnabled) return false;
     if (!q) return true;
-    const hay = `${v.vehicleCode} ${v.callSign} ${v.vehicleType ?? ''} ${v.driverName ?? ''} ${v.driverPhone ?? ''}`.toLowerCase();
+    const hay = `${v.vehicleCode} ${v.callSign} ${v.vehicleType ?? ''} ${v.driverName ?? ''} ${v.driverPhone ?? ''} ${v.driverEmail ?? ''}`.toLowerCase();
     return hay.includes(q);
   });
 
-  const listKey = `${state.selectedTripId ?? ''}:${state.adminStatusFilter}:${q}:${filtered.map((v) => `${v.id}:${v.dutyEnabled}:${v.lastLocationAt ?? ''}`).join('|')}`;
+  const listKey = `${state.selectedTripId ?? ''}:${state.adminStatusFilter}:${q}:${filtered.map((v) => `${v.id}:${v.dutyEnabled}:${v.completedTrips ?? 0}:${v.lastLocationAt ?? ''}`).join('|')}`;
   if (listKey !== lastAdminFleetKey) {
     lastAdminFleetKey = listKey;
     const listEl = byId('admin-fleet-list');
@@ -2259,8 +2213,11 @@ function renderSuperadminShell() {
         );
       } else {
         listEl.replaceChildren(
-          ...filtered.map((v) =>
-            h(
+          ...filtered.map((v) => {
+            const dist = Number(v.totalDistanceKm || 0);
+            const fuel = Number(v.totalFuelLiters || 0);
+            const eff = fuel > 0 ? `${(dist / fuel).toFixed(1)} km/L` : '—';
+            return h(
               'li',
               null,
               h(
@@ -2270,22 +2227,20 @@ function renderSuperadminShell() {
                   class: v.id === state.selectedTripId ? 'is-selected' : '',
                   onclick: () => selectControlTrip(v.id)
                 },
-                h('strong', null, `${v.vehicleCode} · ${v.callSign}`),
+                h('strong', null, `${v.callSign} · ${v.vehicleCode}`),
                 h(
                   'span',
                   null,
-                  `Driver: ${v.driverName || 'Unassigned'} · ${v.dutyEnabled ? 'ON DUTY (Active)' : 'OFF DUTY (Inactive)'}`
+                  `${v.driverName || 'Unassigned'} · ${v.driverPhone || '—'}${v.driverEmail ? ` · ${v.driverEmail}` : ''}`
                 ),
                 h(
                   'span',
                   null,
-                  v.lastLatitude != null && v.lastLongitude != null
-                    ? `GPS: ${v.lastLatitude.toFixed(4)}, ${v.lastLongitude.toFixed(4)}${v.lastSpeedKph != null ? ` · ${Math.round(v.lastSpeedKph)} km/h` : ''}`
-                    : 'No GPS recorded yet'
+                  `${v.dutyEnabled ? 'ON DUTY (Live)' : 'OFF DUTY'} · Trips: ${v.completedTrips ?? 0} · ${dist.toFixed(1)} km · Eff: ${eff}`
                 )
               )
-            )
-          )
+            );
+          })
         );
       }
     }
@@ -2295,22 +2250,23 @@ function renderSuperadminShell() {
   show('admin-selected-empty', !sel);
   show('admin-selected-details', Boolean(sel));
   if (sel) {
+    const dist = Number(sel.totalDistanceKm || 0);
+    const fuel = Number(sel.totalFuelLiters || 0);
+    const co2 = Number(sel.totalCo2Kg || 0);
+    const eff = fuel > 0 ? `${(dist / fuel).toFixed(1)} km/L` : '—';
     const rows = [
-      ['Vehicle ID', sel.vehicleCode],
-      ['Call Sign', sel.callSign],
-      ['Type', (sel.vehicleType ?? 'unit').toUpperCase()],
-      ['Driver', sel.driverName ? `${sel.driverName} (${sel.driverPhone || '—'})` : 'Unassigned'],
-      ['Logbook Status', sel.dutyEnabled ? 'ON DUTY (Active)' : 'OFF DUTY (Inactive)'],
-      ['Duty Started', sel.dutyStartedAt ? formatTime(sel.dutyStartedAt) : '—'],
-      [
-        'Last Vehicle GPS',
-        sel.lastLatitude != null && sel.lastLongitude != null
-          ? `${sel.lastLatitude.toFixed(5)}, ${sel.lastLongitude.toFixed(5)}`
-          : 'Unavailable'
-      ],
-      ['Speed', sel.lastSpeedKph != null ? `${Math.round(sel.lastSpeedKph)} km/h` : '—'],
-      ['Last Update', sel.lastLocationAt ? formatTime(sel.lastLocationAt) : '—'],
-      ['Road Blocks', String(state.reports.length)]
+      ['Vehicle Number', `${sel.callSign} (${sel.vehicleCode})`],
+      ['Vehicle Type', (sel.vehicleType ?? 'unit').toUpperCase()],
+      ['Driver Name', sel.driverName || 'Unassigned'],
+      ['Phone Number', sel.driverPhone || '—'],
+      ['Email ID', sel.driverEmail || '—'],
+      ['Duty Status', sel.dutyEnabled ? 'ON DUTY (Running)' : 'OFF DUTY'],
+      ['Completed Trips', String(sel.completedTrips ?? 0)],
+      ['Distance Run', `${dist.toFixed(1)} km`],
+      ['Running Time', sel.totalRunningSeconds ? duration(sel.totalRunningSeconds) : '0 min'],
+      ['Fuel Used', `${fuel.toFixed(2)} L`],
+      ['Fuel Efficiency', eff],
+      ['CO₂ Emitted', `${co2.toFixed(2)} kg`]
     ];
     byId('admin-selected-dl')?.replaceChildren(
       ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])
@@ -2319,13 +2275,17 @@ function renderSuperadminShell() {
 
   const kpiGrid = byId('admin-kpi-grid');
   if (kpiGrid) {
+    const totalTrips = summary?.totalCompletedTrips ?? vehicles.reduce((s, v) => s + (v.completedTrips ?? 0), 0);
+    const totalDist = summary?.totalDistanceKm ?? vehicles.reduce((s, v) => s + Number(v.totalDistanceKm || 0), 0);
+    const totalFuel = summary?.totalFuelLiters ?? vehicles.reduce((s, v) => s + Number(v.totalFuelLiters || 0), 0);
+    const avgEff = summary?.avgFuelEfficiencyKmPerL ?? (totalFuel > 0 ? Math.round((totalDist / totalFuel) * 10) / 10 : null);
     const kpis = [
-      ['Registered', vehicles.length],
-      ['On Duty', onDutyCount],
-      ['Off Duty', offDutyCount],
-      ['Live GPS', liveGpsCount],
-      ['Road Blocks', state.reports.length],
-      ['Traffic Inc.', state.incidents.length]
+      ['Registered Drivers', regDrivers],
+      ['Registered Vehicles', vehicles.length],
+      ['Live / Running', onDutyCount],
+      ['Completed Trips', totalTrips],
+      ['Total Distance', `${Number(totalDist).toFixed(1)} km`],
+      ['Fuel Efficiency', avgEff != null ? `${avgEff} km/L` : '—']
     ];
     kpiGrid.replaceChildren(
       ...kpis.map(([label, val]) =>
@@ -2344,10 +2304,10 @@ function render() {
   const appEl = document.querySelector('.mr-app');
   if (appEl) {
     appEl.classList.toggle('is-navigating', !isControl && Boolean(state.trip));
-    appEl.classList.toggle('is-superadmin', false);
+    appEl.classList.toggle('is-superadmin', isControl);
   }
-  show('superadmin-shell', false);
-  show('admin-metrics-bar', isControl);
+  show('superadmin-shell', isControl);
+  show('admin-metrics-bar', false);
   show('btn-mode-toggle', !isRbacUser && isAdmin);
   show('workspace-mode-block', !isRbacUser && isAdmin);
 
@@ -2460,12 +2420,13 @@ function wire() {
     event.preventDefault();
     show('driver-auth-error', false);
     const name = byId('drv-name').value.trim();
+    const email = byId('drv-email')?.value.trim() || '';
     const phone = byId('drv-phone').value.trim();
     const password = byId('drv-password').value;
     const isReg = state.driverAuthMode === 'register';
     try {
       const data = await api('POST', isReg ? '/drivers/register' : '/drivers/login', {
-        ...(isReg && { name }),
+        ...(isReg && { name, email }),
         phone,
         password
       });
