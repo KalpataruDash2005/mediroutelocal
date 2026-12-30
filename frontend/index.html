@@ -154,59 +154,116 @@
         </div>
       </section>
 
-      <!-- Superadmin 3-Column Fleet Command Center (Image 1 style, RBAC admin-only) -->
+      <!-- Superadmin Fleet Command Center (Photo-matched layout) -->
       <section id="superadmin-shell" class="mr-admin-shell hidden" aria-label="Superadmin Fleet Control Room">
-        <header class="mr-admin-top">
-          <div class="mr-admin-brand">
-            <svg viewBox="0 0 56 40" width="28" height="20" aria-hidden="true">
-              <path d="M2 14h10v4H2zM0 22h12v4H0z" fill="#14b8a6" />
-              <path d="M22 2h14v11h12v14H36v11H22V27H12V13h10z" fill="#14b8a6" />
-              <path d="M19 18h14v-6l13 8-13 8v-6H19z" fill="#fff" />
-            </svg>
+        <aside class="mr-sa-sidebar" aria-label="Superadmin navigation">
+          <div class="mr-sa-brand">
+            <span class="mr-sa-brand-icon" aria-hidden="true">
+              <i data-lucide="car" aria-hidden="true"></i>
+            </span>
             <strong>MediRoute</strong>
-            <span class="mr-badge">SUPERADMIN</span>
+          </div>
+          <nav class="mr-sa-nav">
+            <button type="button" class="mr-sa-nav-btn is-active" data-sa-tab="tracking">
+              <i data-lucide="map-pin" aria-hidden="true"></i>
+              <span>Tracking</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="analytics">
+              <i data-lucide="pie-chart" aria-hidden="true"></i>
+              <span>Analytics</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="vehicles">
+              <i data-lucide="truck" aria-hidden="true"></i>
+              <span>Vehicles</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="settings">
+              <i data-lucide="settings" aria-hidden="true"></i>
+              <span>Settings</span>
+            </button>
+          </nav>
+          <button id="btn-admin-signout" type="button" class="mr-sa-logout">
+            <i data-lucide="log-out" aria-hidden="true"></i>
+            <span>Log Out</span>
+          </button>
+        </aside>
+
+        <header class="mr-sa-topbar">
+          <div class="mr-sa-title-wrap">
+            <h1>Track Vehicles</h1>
+            <p>Have an in-depth look at all registered vehicles &amp; live GPS</p>
           </div>
           <div class="mr-admin-top-right">
-            <span id="admin-fleet-pill" class="mr-note">Loading fleet…</span>
+            <span id="admin-fleet-pill" class="mr-sa-pill">Drivers: 0 · Live: 0</span>
+            <button id="btn-admin-refresh" type="button" class="mr-btn-outline mr-btn-sm">Refresh</button>
             <button id="btn-admin-theme" type="button" class="mr-btn-outline mr-btn-sm">Theme</button>
             <button id="btn-admin-driver" type="button" class="mr-btn-outline mr-btn-sm">Driver View</button>
-            <button id="btn-admin-signout" type="button" class="mr-btn-outline mr-btn-sm">Sign Out</button>
+            <span class="mr-sa-admin-chip">
+              <span class="mr-sa-avatar-sm">MO</span>
+              <span>MediRoute Owner</span>
+            </span>
           </div>
         </header>
 
-        <aside class="mr-admin-left" aria-label="Registered Vehicles">
-          <div class="mr-admin-pane-head">
-            <h2>Registered Vehicles</h2>
-            <button id="btn-admin-refresh" type="button" class="mr-btn-ghost mr-btn-sm">Refresh</button>
+        <aside id="sa-tracking-col" class="mr-sa-list-col" aria-label="Registered Vehicles">
+          <div class="mr-sa-tabs" role="group" aria-label="Filter fleet status">
+            <button type="button" class="mr-sa-tab-btn is-active" data-admin-status="all">All Registered</button>
+            <button type="button" class="mr-sa-tab-btn" data-admin-status="active">On Duty (Live)</button>
           </div>
           <label class="mr-search-box">
             <i data-lucide="search" aria-hidden="true"></i>
             <span class="sr-only">Search registered vehicles</span>
             <input id="admin-search-input" type="search" placeholder="Search vehicle no., driver, phone, email" autocomplete="off" />
           </label>
-          <div class="mr-chip-row" role="group" aria-label="Filter fleet status">
-            <button type="button" class="mr-chip is-active" data-admin-status="all">All</button>
-            <button type="button" class="mr-chip" data-admin-status="active">On Duty</button>
-            <button type="button" class="mr-chip" data-admin-status="inactive">Off Duty</button>
-          </div>
-          <ul id="admin-fleet-list" class="mr-list mr-admin-scroll"></ul>
+          <ul id="admin-fleet-list" class="mr-sa-cards mr-admin-scroll"></ul>
         </aside>
 
-        <aside class="mr-admin-right" aria-label="Vehicle &amp; Efficiency Metrics">
-          <div class="mr-admin-pane-head">
-            <h2>Vehicle &amp; Efficiency</h2>
+        <section id="admin-float-card" class="mr-sa-float-card hidden" aria-label="Selected vehicle live GPS">
+          <div id="admin-float-body" class="mr-sa-float-body"></div>
+          <div class="mr-sa-float-art" aria-hidden="true">
+            <svg viewBox="0 0 220 96" width="176" height="76" fill="none">
+              <ellipse cx="110" cy="84" rx="88" ry="8" fill="rgba(15,23,42,0.14)" />
+              <path d="M24 58l14-22c4-6 11-10 19-10h68c11 0 21 5 28 14l14 14 23 4c7 1 12 7 12 14v5H20V66c0-3 1-6 4-8z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2" />
+              <path d="M52 32h62c8 0 15 4 20 11l6 8H42l10-19z" fill="#1e293b" />
+              <path d="M84 32v19" stroke="#cbd5e1" stroke-width="2" />
+              <path d="M128 32l12 22h-16l-10-22h14z" fill="#22c55e" opacity="0.85" />
+              <rect x="64" y="54" width="52" height="14" rx="7" fill="#fff" stroke="#cbd5e1" />
+              <text x="90" y="64" text-anchor="middle" font-size="8" font-weight="700" fill="#0f172a">MediRoute</text>
+              <circle cx="58" cy="76" r="14" fill="#0f172a" />
+              <circle cx="58" cy="76" r="7" fill="#cbd5e1" />
+              <circle cx="164" cy="76" r="14" fill="#0f172a" />
+              <circle cx="164" cy="76" r="7" fill="#cbd5e1" />
+            </svg>
           </div>
-          <div id="admin-selected-empty" class="mr-empty">
-            <p>Select any registered vehicle to inspect driver phone, email, completed trips, distance run, and fuel efficiency.</p>
+        </section>
+
+        <section id="sa-subpage-panel" class="mr-sa-subpage hidden" aria-label="Superadmin section">
+          <div id="sa-analytics-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Registered Fleet Analytics &amp; Fuel Efficiency</h2>
+              <p class="mr-note">Live metrics from registered drivers and vehicles only.</p>
+            </div>
+            <div id="admin-kpi-grid" class="mr-sa-kpi-grid"></div>
           </div>
-          <div id="admin-selected-details" class="hidden">
-            <dl id="admin-selected-dl" class="mr-dl"></dl>
+          <div id="sa-vehicles-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Registered Drivers &amp; Vehicles</h2>
+              <p class="mr-note">Vehicle number, driver phone, email ID, completed trips, running distance, and fuel efficiency.</p>
+            </div>
+            <div id="admin-vehicles-table" class="mr-sa-table-wrap"></div>
           </div>
-          <div class="mr-section-block">
-            <h3>Registered Fleet Metrics</h3>
-            <div id="admin-kpi-grid" class="mr-stats-grid"></div>
+          <div id="sa-settings-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Superadmin Settings</h2>
+            </div>
+            <div class="mr-sa-settings-card">
+              <p class="mr-note">Switch map theme or return to Driver navigation workspace.</p>
+              <div class="mr-row-actions">
+                <button id="btn-sa-theme-toggle" type="button" class="mr-btn-primary">Cycle Theme (Auto / Light / Dark)</button>
+                <button id="btn-sa-to-driver" type="button" class="mr-btn-outline">Open Driver View</button>
+              </div>
+            </div>
           </div>
-        </aside>
+        </section>
       </section>
 
       <!-- Tracked Trip Card (only for ?track=<token>) -->

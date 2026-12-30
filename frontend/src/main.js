@@ -57,6 +57,7 @@ const state = {
   driverAuthMode: 'login',
   fleetVehicles: [],
   fleetSummary: null,
+  saTab: 'tracking',
   clientRole: 'driver',
   mode: 'driver',
   themePref: saved('theme') ?? 'auto',
@@ -2126,6 +2127,14 @@ function renderDriverNavigation() {
   }
 }
 
+function initialsOf(name) {
+  const parts = String(name || 'DR').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'DR';
+  return parts.length === 1
+    ? parts[0].slice(0, 2).toUpperCase()
+    : `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 function renderMap() {
   if (state.mode === 'control') {
     const selectedVeh = state.fleetVehicles.find((v) => v.id === state.selectedTripId || v.id === state.selectedAmbulanceId) ?? null;
@@ -2134,6 +2143,7 @@ function renderMap() {
       .map((v) => ({
         id: v.id,
         tripId: v.id,
+        initials: initialsOf(v.driverName || v.callSign),
         shortId: v.callSign || v.vehicleCode,
         displayName: `${v.callSign} (${v.vehicleCode})`,
         status: 'active',
@@ -2193,10 +2203,25 @@ function renderSuperadminShell() {
   const regDrivers = summary?.registeredDriversCount ?? new Set(vehicles.map((v) => v.driverId).filter(Boolean)).size;
   text('admin-fleet-pill', `Drivers: ${regDrivers} · Live: ${onDutyCount} · Vehicles: ${vehicles.length}`);
 
+  const tab = state.saTab || 'tracking';
+  for (const btn of document.querySelectorAll('[data-sa-tab]')) {
+    btn.classList.toggle('is-active', btn.dataset.saTab === tab);
+  }
+  const isTracking = tab === 'tracking';
+  show('sa-tracking-col', isTracking);
+  show('sa-subpage-panel', !isTracking);
+  show('sa-analytics-view', tab === 'analytics');
+  show('sa-vehicles-view', tab === 'vehicles');
+  show('sa-settings-view', tab === 'settings');
+
+  if (!state.selectedTripId && vehicles.length) {
+    state.selectedTripId = vehicles[0].id;
+    state.selectedAmbulanceId = vehicles[0].id;
+  }
+
   const q = state.adminQuery.trim().toLowerCase();
   const filtered = vehicles.filter((v) => {
     if (state.adminStatusFilter === 'active' && !v.dutyEnabled) return false;
-    if (state.adminStatusFilter === 'inactive' && v.dutyEnabled) return false;
     if (!q) return true;
     const hay = `${v.vehicleCode} ${v.callSign} ${v.vehicleType ?? ''} ${v.driverName ?? ''} ${v.driverPhone ?? ''} ${v.driverEmail ?? ''}`.toLowerCase();
     return hay.includes(q);
@@ -2217,6 +2242,7 @@ function renderSuperadminShell() {
             const dist = Number(v.totalDistanceKm || 0);
             const fuel = Number(v.totalFuelLiters || 0);
             const eff = fuel > 0 ? `${(dist / fuel).toFixed(1)} km/L` : '—';
+            const ini = initialsOf(v.driverName || v.callSign);
             return h(
               'li',
               null,
@@ -2224,19 +2250,36 @@ function renderSuperadminShell() {
                 'button',
                 {
                   type: 'button',
-                  class: v.id === state.selectedTripId ? 'is-selected' : '',
+                  class: `mr-sa-card ${v.id === state.selectedTripId ? 'is-selected' : ''}`,
                   onclick: () => selectControlTrip(v.id)
                 },
-                h('strong', null, `${v.callSign} · ${v.vehicleCode}`),
                 h(
-                  'span',
-                  null,
-                  `${v.driverName || 'Unassigned'} · ${v.driverPhone || '—'}${v.driverEmail ? ` · ${v.driverEmail}` : ''}`
+                  'div',
+                  { class: 'mr-sa-card-top' },
+                  h('span', null, `ID ${v.vehicleCode}`),
+                  h('strong', null, v.callSign)
                 ),
                 h(
-                  'span',
-                  null,
-                  `${v.dutyEnabled ? 'ON DUTY (Live)' : 'OFF DUTY'} · Trips: ${v.completedTrips ?? 0} · ${dist.toFixed(1)} km · Eff: ${eff}`
+                  'div',
+                  { class: 'mr-sa-card-mid' },
+                  h('span', { class: 'mr-sa-avatar' }, ini),
+                  h(
+                    'div',
+                    { class: 'mr-sa-card-info' },
+                    h('strong', null, v.driverName || 'Unassigned Driver'),
+                    h('span', null, `${v.driverPhone || 'No phone'}${v.driverEmail ? ` · ${v.driverEmail}` : ''}`),
+                    h('span', null, `Trips: ${v.completedTrips ?? 0} · ${dist.toFixed(1)} km · Eff: ${eff}`)
+                  )
+                ),
+                h(
+                  'div',
+                  { class: 'mr-sa-card-foot' },
+                  h('span', { class: 'mr-note' }, 'Vehicle Status'),
+                  h(
+                    'span',
+                    { class: `mr-sa-status-pill ${v.dutyEnabled ? 'is-live' : 'is-off'}` },
+                    v.dutyEnabled ? 'On Tracking' : 'Off Duty'
+                  )
                 )
               )
             );
@@ -2247,29 +2290,62 @@ function renderSuperadminShell() {
   }
 
   const sel = vehicles.find((v) => v.id === state.selectedTripId) ?? null;
-  show('admin-selected-empty', !sel);
-  show('admin-selected-details', Boolean(sel));
-  if (sel) {
+  show('admin-float-card', isTracking && Boolean(sel));
+  if (isTracking && sel) {
     const dist = Number(sel.totalDistanceKm || 0);
     const fuel = Number(sel.totalFuelLiters || 0);
-    const co2 = Number(sel.totalCo2Kg || 0);
     const eff = fuel > 0 ? `${(dist / fuel).toFixed(1)} km/L` : '—';
-    const rows = [
-      ['Vehicle Number', `${sel.callSign} (${sel.vehicleCode})`],
-      ['Vehicle Type', (sel.vehicleType ?? 'unit').toUpperCase()],
-      ['Driver Name', sel.driverName || 'Unassigned'],
-      ['Phone Number', sel.driverPhone || '—'],
-      ['Email ID', sel.driverEmail || '—'],
-      ['Duty Status', sel.dutyEnabled ? 'ON DUTY (Running)' : 'OFF DUTY'],
-      ['Completed Trips', String(sel.completedTrips ?? 0)],
-      ['Distance Run', `${dist.toFixed(1)} km`],
-      ['Running Time', sel.totalRunningSeconds ? duration(sel.totalRunningSeconds) : '0 min'],
-      ['Fuel Used', `${fuel.toFixed(2)} L`],
-      ['Fuel Efficiency', eff],
-      ['CO₂ Emitted', `${co2.toFixed(2)} kg`]
-    ];
-    byId('admin-selected-dl')?.replaceChildren(
-      ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])
+    const gpsText =
+      sel.lastLatitude != null && sel.lastLongitude != null
+        ? `${sel.lastLatitude.toFixed(5)}, ${sel.lastLongitude.toFixed(5)}${sel.lastSpeedKph != null ? ` · ${Math.round(sel.lastSpeedKph)} km/h` : ''}`
+        : 'GPS awaiting vehicle Enable';
+    byId('admin-float-body')?.replaceChildren(
+      h(
+        'div',
+        { class: 'mr-sa-float-row' },
+        h('span', { class: 'mr-sa-avatar' }, initialsOf(sel.driverName || sel.callSign)),
+        h(
+          'div',
+          { class: 'mr-sa-float-meta' },
+          h('span', null, 'Driver Name'),
+          h('strong', null, sel.driverName || 'Unassigned')
+        ),
+        h(
+          'div',
+          { class: 'mr-sa-float-meta' },
+          h('span', null, 'Phone Number'),
+          h('strong', null, sel.driverPhone || '—')
+        ),
+        h(
+          'div',
+          { class: 'mr-sa-float-meta' },
+          h('span', null, 'Email ID'),
+          h('strong', null, sel.driverEmail || '—')
+        ),
+        h(
+          'div',
+          { class: 'mr-sa-float-meta' },
+          h('span', null, 'Completed Trips & Efficiency'),
+          h('strong', null, `${sel.completedTrips ?? 0} trips · ${dist.toFixed(1)} km · ${eff}`)
+        )
+      ),
+      h(
+        'div',
+        { class: 'mr-sa-float-meta' },
+        h('span', null, 'Current GPS Location'),
+        h('span', { class: 'mr-sa-float-loc' }, gpsText)
+      ),
+      h(
+        'div',
+        { class: 'mr-sa-float-row' },
+        h('strong', null, `Vehicle ID ${sel.vehicleCode}`),
+        h(
+          'span',
+          { class: `mr-sa-status-pill ${sel.dutyEnabled ? 'is-live' : 'is-off'}` },
+          sel.dutyEnabled ? 'On Tracking' : 'Off Duty'
+        ),
+        h('strong', null, sel.callSign)
+      )
     );
   }
 
@@ -2278,18 +2354,68 @@ function renderSuperadminShell() {
     const totalTrips = summary?.totalCompletedTrips ?? vehicles.reduce((s, v) => s + (v.completedTrips ?? 0), 0);
     const totalDist = summary?.totalDistanceKm ?? vehicles.reduce((s, v) => s + Number(v.totalDistanceKm || 0), 0);
     const totalFuel = summary?.totalFuelLiters ?? vehicles.reduce((s, v) => s + Number(v.totalFuelLiters || 0), 0);
+    const totalCo2 = summary?.totalCo2Kg ?? vehicles.reduce((s, v) => s + Number(v.totalCo2Kg || 0), 0);
     const avgEff = summary?.avgFuelEfficiencyKmPerL ?? (totalFuel > 0 ? Math.round((totalDist / totalFuel) * 10) / 10 : null);
     const kpis = [
       ['Registered Drivers', regDrivers],
       ['Registered Vehicles', vehicles.length],
-      ['Live / Running', onDutyCount],
+      ['Live / On Duty', onDutyCount],
       ['Completed Trips', totalTrips],
-      ['Total Distance', `${Number(totalDist).toFixed(1)} km`],
-      ['Fuel Efficiency', avgEff != null ? `${avgEff} km/L` : '—']
+      ['Total Distance Run', `${Number(totalDist).toFixed(1)} km`],
+      ['Fuel Used', `${Number(totalFuel).toFixed(2)} L`],
+      ['Fuel Efficiency', avgEff != null ? `${avgEff} km/L` : '—'],
+      ['CO₂ Emitted', `${Number(totalCo2).toFixed(2)} kg`]
     ];
     kpiGrid.replaceChildren(
       ...kpis.map(([label, val]) =>
         h('div', { class: 'drv-stat-card' }, h('span', null, label), h('strong', null, String(val)))
+      )
+    );
+  }
+
+  const tableWrap = byId('admin-vehicles-table');
+  if (tableWrap && tab === 'vehicles') {
+    tableWrap.replaceChildren(
+      h(
+        'table',
+        { class: 'mr-sa-table' },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            h('th', null, 'Vehicle No.'),
+            h('th', null, 'Driver'),
+            h('th', null, 'Phone'),
+            h('th', null, 'Email ID'),
+            h('th', null, 'Status'),
+            h('th', null, 'Trips'),
+            h('th', null, 'Distance'),
+            h('th', null, 'Fuel Eff.')
+          )
+        ),
+        h(
+          'tbody',
+          null,
+          ...vehicles.map((v) => {
+            const dist = Number(v.totalDistanceKm || 0);
+            const fuel = Number(v.totalFuelLiters || 0);
+            const eff = fuel > 0 ? `${(dist / fuel).toFixed(1)} km/L` : '—';
+            return h(
+              'tr',
+              null,
+              h('td', null, `${v.callSign} (${v.vehicleCode})`),
+              h('td', null, v.driverName || 'Unassigned'),
+              h('td', null, v.driverPhone || '—'),
+              h('td', null, v.driverEmail || '—'),
+              h('td', null, v.dutyEnabled ? 'On Tracking' : 'Off Duty'),
+              h('td', null, String(v.completedTrips ?? 0)),
+              h('td', null, `${dist.toFixed(1)} km`),
+              h('td', null, eff)
+            );
+          })
+        )
       )
     );
   }
@@ -2519,7 +2645,15 @@ function wire() {
   byId('btn-admin-logout')?.addEventListener('click', exitSuperadmin);
   byId('btn-admin-signout')?.addEventListener('click', exitSuperadmin);
   byId('btn-admin-driver')?.addEventListener('click', () => setMode('driver'));
+  byId('btn-sa-to-driver')?.addEventListener('click', () => setMode('driver'));
   byId('btn-admin-theme')?.addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
+  byId('btn-sa-theme-toggle')?.addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
+  for (const btn of document.querySelectorAll('[data-sa-tab]')) {
+    btn.addEventListener('click', () => {
+      state.saTab = btn.dataset.saTab;
+      renderSuperadminShell();
+    });
+  }
   byId('btn-admin-refresh')?.addEventListener('click', () => loadFleet({ force: true }));
   byId('admin-search-input')?.addEventListener('input', (e) => {
     state.adminQuery = e.target.value;

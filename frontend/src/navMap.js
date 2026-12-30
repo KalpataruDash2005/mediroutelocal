@@ -328,18 +328,34 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
               : amb.status === 'offline' || amb.gpsFreshness === 'unavailable'
                 ? 'is-offline'
                 : 'is-ended';
-          const badge = h(
-            'button',
-            {
-              type: 'button',
-              class: `mr-fleet-marker ${statusClass} ${selected ? 'is-selected' : ''} ${amb.hasDeviation ? 'is-deviation' : ''} ${amb.hasIncident ? 'is-incident' : ''}`,
-              'aria-label': amb.displayName
-            },
-            h('span', { class: 'mr-fleet-dot', style: amb.status === 'active' ? `background:${color}` : '' }),
-            h('span', { class: 'mr-fleet-tag' }, amb.displayName)
-          );
+          const badge = amb.initials
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: `mr-pin-avatar ${statusClass} ${selected ? 'is-selected' : ''}`,
+                  'aria-label': amb.displayName
+                },
+                h('span', { class: 'mr-pin-circle', style: `background:${color}` }, amb.initials),
+                h('span', { class: 'mr-pin-tip' })
+              )
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  class: `mr-fleet-marker ${statusClass} ${selected ? 'is-selected' : ''} ${amb.hasDeviation ? 'is-deviation' : ''} ${amb.hasIncident ? 'is-incident' : ''}`,
+                  'aria-label': amb.displayName
+                },
+                h('span', { class: 'mr-fleet-dot', style: amb.status === 'active' ? `background:${color}` : '' }),
+                h('span', { class: 'mr-fleet-tag' }, amb.displayName)
+              );
           const marker = L.marker([amb.lat, amb.lng], {
-            icon: L.divIcon({ html: badge, className: 'mr-fleet-wrap', iconSize: [114, 30], iconAnchor: [57, 15] }),
+            icon: L.divIcon({
+              html: badge,
+              className: 'mr-fleet-wrap',
+              iconSize: amb.initials ? (selected ? [56, 62] : [44, 50]) : [114, 30],
+              iconAnchor: amb.initials ? (selected ? [28, 58] : [22, 46]) : [57, 15]
+            }),
             zIndexOffset: selected ? 600 : amb.status === 'active' ? 400 : 200
           });
           marker.bindTooltip(
