@@ -1,32 +1,29 @@
 import './driver.css';
-import { createApi } from './api.js';
+import { createApi, createClient } from './api.js';
 import { h } from './dom.js';
 import { distanceKm } from './geo.js';
-import { isStale, shouldSend, unavailableReason, usable, watchPosition } from './gps.js';
+import { initialUsable, isStale, shouldSend, unavailableReason, usable, watchPosition } from './gps.js';
 import { drawIcons, setIcon } from './icons.js';
 import { createNavMap } from './navMap.js';
 import { formatMeters, measure, nextManeuver, pointAt, snap } from './navigation.js';
+import { nextThemePref, resolveTheme } from './theme.js';
+import { createVoiceController } from './voice.js';
 
 const ARRIVED_KM = 0.08;
-const KEEP_CURRENT_MS = 2 * 60_000; // after "Keep current", no further faster-route offers for a while
+const KEEP_CURRENT_MS = 2 * 60_000;
 const REPORTS_EVERY_MS = 30_000;
 const TRAFFIC_EVERY_MS = 10_000;
-const HEADING_MPS = 1.5; // slower than this, the phone's own heading is noise
+const FLEET_EVERY_MS = 5_000;
+const HEADING_MPS = 1.5;
 const LIST_MOVED_KM = 0.5;
 const HOME = { latitude: 22.3072, longitude: 73.1812 };
-const VEHICLE_NAMES = {
-  ambulance: 'Ambulance',
-  car: 'Car',
-  two_wheeler: 'Two-wheeler',
-  truck: 'Truck',
-  bus: 'Bus'
-};
 
 const byId = (id) => document.getElementById(id);
 const text = (id, value) => {
-  byId(id).textContent = value;
+  const el = byId(id);
+  if (el) el.textContent = value;
 };
-const show = (id, visible) => byId(id).classList.toggle('hidden', !visible);
+const show = (id, visible) => byId(id)?.classList.toggle('hidden', !visible);
 
 const saved = (name) => {
   try {
@@ -40,18 +37,46 @@ const save = (name, value) => {
   else localStorage.setItem(`mediroute.${name}`, JSON.stringify(value));
 };
 
+const params = new URLSearchParams(window.location.search);
+
+// Clear any legacy persisted admin/auth keys so refresh or new visitors always start cleanly in Driver mode.
+localStorage.removeItem('mediroute.key');
+localStorage.removeItem('mediroute.token');
+localStorage.removeItem('mediroute.user');
+localStorage.removeItem('mediroute.mode');
+
 const state = {
-  key: saved('key') ?? '',
+  key: '',
+  token: '',
+  user: null,
+  driverAccount: saved('driverAccount') ?? null,
+  driverVehicles: saved('driverVehicles') ?? [],
+  activeVehicle: saved('activeVehicle') ?? null,
+  vehicleDutyEnabled: saved('vehicleDutyEnabled') ?? false,
+  vehicleSentAt: 0,
+  driverAuthMode: 'login',
+  fleetVehicles: [],
+  clientRole: 'driver',
+  mode: 'driver',
+  themePref: saved('theme') ?? 'auto',
+  activePanel: 'map',
   vehicle: saved('vehicle') ?? { type: 'ambulance' },
-  hospital: null, // the destination of the trip, or the one waiting for a first GPS fix
+  a11y: saved('a11y') ?? false,
+  trackToken: params.get('track'),
+  lastApiMs: null,
+  hospitals: [],
+  hospital: null,
   trip: null,
   path: null,
   progress: 0,
   next: 1,
   offRoute: false,
+  routing: false,
   watching: false,
+  gpsState: 'idle',
   fix: null,
   sent: null,
+  lastDriverGpsAt: 0,
   online: true,
   keepUntil: 0,
   reports: [],
@@ -60,17 +85,66 @@ const state = {
   roads: [],
   roadsAt: 0,
   heading: 0,
-  listedFrom: null
+  listedFrom: null,
+  // Organization Admin Fleet state
+  fleetOverview: null,
+  fleetTrips: [],
+  fleetLoading: false,
+  fleetError: null,
+  fleetAt: 0,
+  selectedAmbulanceId: null,
+  selectedTripId: null,
+  controlQuery: '',
+  controlStatusFilter: 'all',
+  controlSeverityFilter: 'all',
+  adminQuery: '',
+  adminStatusFilter: 'all',
+  statsFilter: 'all',
+  lastStatsData: null,
+  devAccounts: [],
+  driverDashboard: null
 };
-const api = createApi(() => state.key);
-const map = createNavMap(byId('nav-map'), { getKey: () => state.key });
 
-/** Trip calls run one at a time, so a late answer cannot undo a newer one. */
+const rawApi = createApi(() => state.key, () => state.token);
+const api = async (method, path, body) => {
+  const t0 = performance.now();
+  try {
+    return await rawApi(method, path, body);
+  } finally {
+    state.lastApiMs = Math.round(performance.now() - t0);
+  }
+};
+const authApi = createClient({ getToken: () => state.token, prefix: '/v1' });
+const fleetApi = createClient({ getToken: () => state.token, prefix: '/v1/fleet' });
+const driverApi = createClient({ getToken: () => state.token, prefix: '/v1/driver' });
+
+const voice = createVoiceController({
+  enabled: saved('voiceEnabled') ?? false,
+  muted: saved('voiceMuted') ?? false,
+  lang: saved('voiceLang') ?? 'en-IN',
+  onChange: () => renderVoiceControls()
+});
+
+const map = createNavMap(byId('nav-map'), {
+  getKey: () => state.key,
+  getToken: () => state.token,
+  onSelectAmbulance: (ambId) => selectControlAmbulance(ambId, { openPanel: 'navigation' })
+});
+
 let queue = Promise.resolve();
+let tripEpoch = 0;
 const serial = (work) => (queue = queue.then(work, work));
 
 let toastTimer;
-function toast(message, undo) {
+let lastToast = '';
+function toast(message, options = {}) {
+  const { type = 'info', undo } = typeof options === 'function' ? { undo: options } : options;
+  if (!message) return;
+  const sig = `${type}:${message}`;
+  if (sig === lastToast && !byId('toast').classList.contains('hidden')) return;
+  lastToast = sig;
+  const el = byId('toast');
+  el.dataset.type = type;
   text('toast-text', message);
   show('toast', true);
   show('toast-undo', Boolean(undo));
@@ -79,87 +153,681 @@ function toast(message, undo) {
     undo();
   };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => show('toast', false), 8000);
+  toastTimer = setTimeout(() => {
+    show('toast', false);
+    lastToast = '';
+  }, 8000);
 }
 
-function askKey(message = '') {
-  text('key-error', message);
-  if (!byId('key-dialog').open) byId('key-dialog').showModal();
+function confirmAction({ title, message, confirmLabel = 'Confirm' }) {
+  return new Promise((resolve) => {
+    const dialog = byId('confirm-dialog');
+    text('confirm-title', title);
+    text('confirm-message', message);
+    text('confirm-ok', confirmLabel);
+    const done = () => {
+      dialog.removeEventListener('close', done);
+      resolve(dialog.returnValue === 'ok');
+    };
+    dialog.addEventListener('close', done);
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
 }
 
-/** Every failure ends here: connection state, a refused key, or a message for the driver. */
-function fail(error) {
-  if (error.status === 401) return askKey('That key was not accepted.');
-  state.online = error.status !== 0;
-  toast(error.message);
+// --- Panels & Mode ----------------------------------------------------------
+
+const PANELS = ['search', 'navigation', 'trips', 'incidents', 'history', 'profile'];
+
+function openPanel(name) {
+  const target = PANELS.includes(name) ? name : 'map';
+  state.activePanel = target;
+  for (const id of PANELS) {
+    byId(`panel-${id}`)?.classList.toggle('is-open', id === target);
+  }
+  for (const btn of document.querySelectorAll('.mr-nav-btn')) {
+    btn.classList.toggle('is-active', btn.dataset.nav === target);
+  }
+  if (target === 'search' && state.mode === 'driver' && !state.hospitals.length) loadHospitals();
+  if (target === 'search' && state.mode === 'control') renderControlSearch();
+  if (target === 'trips' && state.mode === 'control') loadFleet({ force: true });
+  if (target === 'incidents') renderIncidentsPanel();
+  if (target === 'history') refreshStats();
+  if (target === 'profile') renderProfile();
+}
+
+function setThemePref(nextPref, { announce = true } = {}) {
+  state.themePref = ['auto', 'light', 'dark'].includes(nextPref) ? nextPref : 'auto';
+  save('theme', state.themePref);
+  applyTheme();
+  if (announce) {
+    const resolved = resolveTheme(state.themePref);
+    const label =
+      state.themePref === 'auto' ? `Auto (${resolved === 'dark' ? 'Night' : 'Day'})` : resolved === 'dark' ? 'Dark' : 'Light';
+    toast(`Theme: ${label}.`, { type: 'info' });
+  }
+}
+
+let lastAppliedTheme = '';
+function applyTheme() {
+  const resolved = resolveTheme(state.themePref);
+  document.documentElement.dataset.theme = resolved;
+  const appEl = document.querySelector('.mr-app');
+  if (appEl) appEl.dataset.theme = resolved;
+  map.setTheme(resolved);
+
+  const iconEl = byId('theme-icon');
+  if (iconEl) {
+    const iconName = state.themePref === 'auto' ? 'sun-moon' : state.themePref === 'dark' ? 'moon' : 'sun';
+    setIcon(iconEl, iconName);
+  }
+  const themeBtn = byId('btn-theme');
+  if (themeBtn) {
+    const label =
+      state.themePref === 'auto' ? `Auto (${resolved === 'dark' ? 'Dark' : 'Light'})` : resolved === 'dark' ? 'Dark' : 'Light';
+    themeBtn.title = `Theme: ${label}`;
+    themeBtn.setAttribute('aria-label', `Theme: ${label}. Click to switch.`);
+  }
+  for (const btn of document.querySelectorAll('[data-set-theme]')) {
+    btn.classList.toggle('is-active', btn.dataset.setTheme === state.themePref);
+  }
+  text(
+    'theme-status-text',
+    state.themePref === 'auto'
+      ? `Auto mode active — currently ${resolved === 'dark' ? 'Dark (Night)' : 'Light (Day)'}.`
+      : `Manual ${resolved === 'dark' ? 'Dark' : 'Light'} theme active.`
+  );
+  if (lastAppliedTheme && lastAppliedTheme !== resolved) {
+    renderMap();
+  }
+  lastAppliedTheme = resolved;
+}
+
+function setMode(nextMode) {
+  const mode = nextMode === 'control' ? 'control' : 'driver';
+  if (mode === 'control' && state.clientRole !== 'admin') {
+    toast('Superadmin access key required for Control Room.', { type: 'warning' });
+    return;
+  }
+  if (state.mode === mode) return;
+  state.mode = mode;
+  save('mode', mode);
+  if (mode === 'control') {
+    loadFleet({ force: true });
+    refreshStats();
+  }
+  render();
+  toast(mode === 'control' ? 'Switched to Superadmin Control Room.' : 'Switched to Driver interface.', {
+    type: 'info'
+  });
+}
+
+const hasAuth = () => Boolean(state.token || state.key);
+
+async function fetchMe() {
+  if (!hasAuth()) return;
+  if (state.token) {
+    try {
+      const me = await authApi('GET', '/me');
+      state.user = me;
+      save('user', me);
+      const isOrgAdmin = me?.role === 'ORGANIZATION_ADMIN' || me?.role === 'SUPER_ADMIN';
+      state.clientRole = isOrgAdmin ? 'admin' : 'driver';
+      state.mode = isOrgAdmin ? 'control' : 'driver';
+      if (isOrgAdmin) {
+        if (state.themePref === 'auto') applyTheme('dark');
+        connectFleetStream();
+      } else {
+        disconnectFleetStream();
+        await loadDriverDashboard();
+      }
+      renderAuthPanel();
+      return;
+    } catch (error) {
+      if (error.status === 401) {
+        clearAuthSession();
+      }
+    }
+  }
+  if (!state.key) return;
+  try {
+    const me = await api('GET', '/me');
+    state.clientRole = me?.role === 'admin' ? 'admin' : 'driver';
+    if (state.clientRole !== 'admin') {
+      state.mode = 'driver';
+      save('mode', 'driver');
+    } else if (!saved('mode') || params.get('mode') === 'control') {
+      state.mode = 'control';
+      save('mode', 'control');
+    }
+  } catch {
+    state.clientRole = 'driver';
+    state.mode = 'driver';
+  }
+}
+
+async function applyAuthSession(session) {
+  state.token = session.accessToken;
+  state.user = session.user;
+  save('token', state.token);
+  save('user', state.user);
+  disconnectFleetStream();
+  state.fleetOverview = null;
+  state.fleetTrips = [];
+  state.selectedAmbulanceId = null;
+  state.selectedTripId = null;
+  state.trip = null;
+  state.path = null;
+  await fetchMe();
+  await resume();
+  loadHospitals();
+  loadReports();
+  loadTraffic();
+  if (state.mode === 'control') await loadFleet({ force: true });
   render();
 }
 
-// --- Trip -------------------------------------------------------------------
+function clearAuthSession() {
+  disconnectFleetStream();
+  state.token = '';
+  state.user = null;
+  state.driverDashboard = null;
+  state.fleetOverview = null;
+  state.fleetTrips = [];
+  state.selectedAmbulanceId = null;
+  state.selectedTripId = null;
+  state.clientRole = 'driver';
+  state.mode = 'driver';
+  save('token', null);
+  save('user', null);
+  renderAuthPanel();
+}
+
+async function loadDriverDashboard() {
+  if (!state.token || state.user?.role !== 'DRIVER') return;
+  try {
+    state.driverDashboard = await driverApi('GET', '/dashboard');
+  } catch {
+    state.driverDashboard = null;
+  }
+}
+
+async function loginWithCredentials(email, password) {
+  const errEl = byId('auth-login-error');
+  if (errEl) show('auth-login-error', false);
+  try {
+    const session = await authApi('POST', '/auth/login', { email, password });
+    await applyAuthSession(session);
+    toast(`Signed in as ${session.user.fullName} (${session.user.role})`, { type: 'success' });
+    openPanel('map');
+  } catch (error) {
+    if (errEl) {
+      text('auth-login-error', error.message);
+      show('auth-login-error', true);
+    }
+  }
+}
+
+async function loginWithDevAccount(userId) {
+  try {
+    const session = await authApi('POST', '/auth/dev-login', { userId });
+    await applyAuthSession(session);
+    toast(`Switched to ${session.user.fullName} (${session.user.role})`, { type: 'success' });
+    openPanel('map');
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+  }
+}
+
+async function signOut() {
+  try {
+    if (state.token) await authApi('POST', '/auth/logout');
+  } catch {
+    // Ignore network error on logout
+  }
+  clearAuthSession();
+  render();
+  openPanel('profile');
+  toast('Signed out.', { type: 'info' });
+}
+
+function renderAuthPanel() {
+  const signedIn = Boolean(state.user && state.token);
+  show('auth-signed-in', signedIn);
+  show('auth-login-block', !signedIn);
+  if (signedIn && byId('auth-user-dl')) {
+    const amb = state.user.ambulance ?? state.driverDashboard?.ambulance;
+    const rows = [
+      ['Name', state.user.fullName],
+      ['Email', state.user.email],
+      ['Role', state.user.role],
+      ['Organization', state.user.tenant?.name ?? '—'],
+      ...(amb
+        ? [
+            ['Vehicle', `${amb.displayName || amb.callSign} (${amb.callSign})`],
+            ['Fuel Config', `${amb.fuelConsumptionLPer100km ?? 14} L/100km (Estimated)`]
+          ]
+        : [])
+    ];
+    byId('auth-user-dl').replaceChildren(...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, String(v))]));
+  }
+}
+
+// --- Voice Controls ---------------------------------------------------------
+
+let lastLangKey = '';
+function renderVoiceControls() {
+  const v = voice.snapshot();
+  const voiceIconEl = byId('voice-icon');
+  if (voiceIconEl) {
+    setIcon(voiceIconEl, !v.supported || !v.enabled || v.muted ? 'volume-x' : 'volume-2');
+  }
+  const statusMap = {
+    unsupported: 'Web Speech Synthesis is not supported on this device/browser.',
+    off: 'Voice navigation is off.',
+    muted: 'Voice navigation is muted.',
+    ready: v.exactVoice ? `Voice ready (${v.lang}).` : `Voice ready (fallback — ${v.lang} voice not installed).`,
+    speaking: 'Speaking navigation instruction…',
+    error: v.lastError || 'Speech synthesis failed on this device.'
+  };
+  text('voice-status-text', statusMap[v.status] ?? 'Voice status unknown.');
+
+  const enableBtn = byId('btn-voice-enable');
+  if (enableBtn) {
+    enableBtn.disabled = !v.supported;
+    enableBtn.textContent = v.enabled ? 'Voice: On' : 'Voice: Off';
+    enableBtn.classList.toggle('is-on', v.enabled);
+  }
+  const muteBtn = byId('btn-voice-mute');
+  if (muteBtn) {
+    muteBtn.disabled = !v.supported || !v.enabled;
+    muteBtn.textContent = v.muted ? 'Muted' : 'Unmuted';
+    muteBtn.classList.toggle('is-on', v.enabled && !v.muted);
+  }
+  const testBtn = byId('btn-voice-test');
+  if (testBtn) testBtn.disabled = !v.supported || !v.enabled || v.muted;
+
+  const langSelect = byId('voice-lang');
+  if (langSelect) {
+    const langs = voice.getLanguages();
+    langSelect.disabled = !v.supported;
+    const langKey = langs.map((l) => `${l.code}:${l.available}`).join('|');
+    if (langKey !== lastLangKey) {
+      lastLangKey = langKey;
+      langSelect.replaceChildren(
+        ...langs.map((l) => h('option', { value: l.code }, l.label))
+      );
+    }
+    if (langSelect.value !== v.lang) langSelect.value = v.lang;
+  }
+}
+
+function toggleVoiceMuteQuick() {
+  const v = voice.snapshot();
+  if (!v.supported) {
+    return toast('Speech output is not supported in this browser.', { type: 'warning' });
+  }
+  if (!v.enabled) {
+    voice.setEnabled(true);
+    voice.setMuted(false);
+    save('voiceEnabled', true);
+    save('voiceMuted', false);
+    const res = voice.testSpeak();
+    toast(res.ok ? 'Voice navigation enabled.' : res.reason, { type: res.ok ? 'info' : 'warning' });
+  } else {
+    const nextMuted = !v.muted;
+    voice.setMuted(nextMuted);
+    save('voiceMuted', nextMuted);
+    toast(nextMuted ? 'Voice muted.' : 'Voice unmuted.', { type: 'info' });
+  }
+  renderVoiceControls();
+}
+
+function toggleA11y() {
+  state.a11y = !state.a11y;
+  save('a11y', state.a11y);
+  document.querySelector('.mr-app').classList.toggle('drv-a11y', state.a11y);
+  const btn = byId('btn-a11y');
+  if (btn) btn.textContent = state.a11y ? 'High Contrast: On' : 'High Contrast: Off';
+  toast(state.a11y ? 'High contrast mode enabled.' : 'High contrast mode disabled.', { type: 'info' });
+}
+
+// --- Share & Tracked Trip ---------------------------------------------------
+
+async function shareActiveTrip() {
+  if (!state.trip) return;
+  try {
+    const { token } = await api('POST', `/trips/${state.trip.tripId}/share`);
+    const url = `${window.location.origin}/?track=${encodeURIComponent(token)}`;
+    await navigator.clipboard?.writeText(url).catch(() => {});
+    toast('Tracking link copied (valid for 6 hours).', { type: 'success' });
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function loadTrackedTrip() {
+  if (!state.trackToken) return;
+  try {
+    const res = await fetch(`/v1/nav/track/${encodeURIComponent(state.trackToken)}`);
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload?.error?.message ?? 'Tracking link expired or invalid.');
+    const d = payload.data;
+    document.querySelector('.mr-rail').classList.add('hidden');
+    document.querySelector('.mr-topbar').classList.add('hidden');
+    show('track-card', true);
+    const st = byId('track-status');
+    st.textContent = d.status === 'active' ? 'En route' : 'Completed';
+    st.dataset.status = d.status;
+    byId('track-figures').replaceChildren(
+      h('span', null, `${d.route.distanceKm} km`),
+      h('span', null, duration(d.route.durationSeconds))
+    );
+    text(
+      'track-updated',
+      d.lastPosition
+        ? `Last GPS update: ${formatTime(new Date(d.lastPosition.at).toISOString())}`
+        : 'Waiting for ambulance GPS update…'
+    );
+    const steps = [
+      `Trip started: ${formatTime(d.timeline.createdAt)}`,
+      ...(d.timeline.rerouteHistory ?? []).map((e) => `Rerouted (${e.severity}): ${formatTime(e.at)}`),
+      d.timeline.endedAt ? `Completed: ${formatTime(d.timeline.endedAt)}` : `Status: ${d.timeline.etaSeverity} zone`
+    ];
+    byId('track-timeline').replaceChildren(...steps.map((s) => h('li', null, s)));
+    text('track-emergency-dest', `Hospital destination: ${formatPoint(d.destination)}`);
+    map.show({
+      key: `track:${d.route.geometry.length}`,
+      path: measure(d.route.geometry),
+      position: d.lastPosition ? { ...d.lastPosition, heading: 0, next: 1 } : pointAt(measure(d.route.geometry), 0),
+      accuracy: null,
+      driving: false,
+      hospital: { ...d.destination, name: 'Hospital' },
+      offer: null,
+      reports: [],
+      incidents: [],
+      roads: []
+    });
+  } catch (error) {
+    show('track-card', true);
+    text('track-updated', error.message);
+  }
+}
+
+function openAdminLogin(message = '') {
+  text('admin-login-error', message);
+  if (!byId('admin-login-dialog').open) byId('admin-login-dialog').showModal();
+}
+
+function exitSuperadmin() {
+  state.key = '';
+  state.clientRole = 'driver';
+  state.mode = 'driver';
+  save('key', null);
+  save('mode', 'driver');
+  renderProfile();
+  render();
+  toast('Switched back to public Driver mode.', { type: 'info' });
+}
+
+function renderDriverModal() {
+  const loggedIn = Boolean(state.driverAccount);
+  show('driver-auth-section', !loggedIn);
+  show('vehicle-section', loggedIn);
+  if (!loggedIn) {
+    const isReg = state.driverAuthMode === 'register';
+    show('drv-name-field', isReg);
+    text('driver-auth-submit', isReg ? 'Register Driver' : 'Login');
+    for (const btn of document.querySelectorAll('[data-drv-auth]')) {
+      btn.classList.toggle('is-active', btn.dataset.drvAuth === state.driverAuthMode);
+    }
+    return;
+  }
+  text('driver-signed-banner', `Driver: ${state.driverAccount.name} (${state.driverAccount.phone})`);
+  const listEl = byId('driver-vehicle-list');
+  if (listEl) {
+    if (!state.driverVehicles.length) {
+      listEl.replaceChildren(h('li', { class: 'mr-note' }, 'No vehicles registered yet. Register one below.'));
+    } else {
+      listEl.replaceChildren(
+        ...state.driverVehicles.map((v) =>
+          h(
+            'li',
+            null,
+            h(
+              'button',
+              {
+                type: 'button',
+                class: state.activeVehicle?.id === v.id ? 'is-selected' : '',
+                onclick: () => {
+                  state.activeVehicle = v;
+                  state.vehicle = { type: v.vehicleType || 'ambulance' };
+                  state.vehicleDutyEnabled = Boolean(v.dutyEnabled);
+                  save('activeVehicle', v);
+                  save('vehicle', state.vehicle);
+                  save('vehicleDutyEnabled', state.vehicleDutyEnabled);
+                  renderDriverModal();
+                  renderProfile();
+                  render();
+                  toast(`Selected ${v.vehicleCode} (${v.callSign}).`, { type: 'info' });
+                }
+              },
+              h('strong', null, `${v.vehicleCode} · ${v.callSign}`),
+              h('span', null, `${v.vehicleType} · ${v.dutyEnabled ? 'On Duty (Enabled)' : 'Off Duty'}`)
+            )
+          )
+        )
+      );
+    }
+  }
+}
+
+function openDriverModal() {
+  show('driver-auth-error', false);
+  show('vehicle-reg-error', false);
+  renderDriverModal();
+  if (!byId('driver-modal').open) byId('driver-modal').showModal();
+}
+
+async function toggleVehicleEnable() {
+  if (!state.driverAccount || !state.activeVehicle) {
+    openDriverModal();
+    toast('Login and register/select a vehicle to get a Vehicle ID first.', { type: 'info' });
+    return;
+  }
+  const nextEnabled = !state.vehicleDutyEnabled;
+  try {
+    const updated = await api('POST', `/vehicles/${state.activeVehicle.id}/duty`, { enabled: nextEnabled });
+    state.activeVehicle = updated;
+    state.vehicleDutyEnabled = Boolean(updated.dutyEnabled);
+    state.driverVehicles = state.driverVehicles.map((v) => (v.id === updated.id ? updated : v));
+    save('activeVehicle', updated);
+    save('driverVehicles', state.driverVehicles);
+    save('vehicleDutyEnabled', state.vehicleDutyEnabled);
+    if (state.vehicleDutyEnabled && !state.watching) toggleGps();
+    renderProfile();
+    render();
+    toast(
+      state.vehicleDutyEnabled
+        ? `Vehicle ${updated.vehicleCode} ENABLED (Logbook On Duty). Tracking vehicle GPS.`
+        : `Vehicle ${updated.vehicleCode} disabled (Off Duty). Phone GPS will not log as vehicle location.`,
+      { type: state.vehicleDutyEnabled ? 'success' : 'info' }
+    );
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+  }
+}
+
+function signOutDriver() {
+  state.driverAccount = null;
+  state.driverVehicles = [];
+  state.activeVehicle = null;
+  state.vehicleDutyEnabled = false;
+  save('driverAccount', null);
+  save('driverVehicles', null);
+  save('activeVehicle', null);
+  save('vehicleDutyEnabled', false);
+  renderProfile();
+  render();
+  toast('Driver signed out.', { type: 'info' });
+}
+
+function fail(error) {
+  if (error.status === 401 && state.key) {
+    exitSuperadmin();
+    toast('Superadmin session expired. Use Profile -> Superadmin Sign In if needed.', { type: 'warning' });
+    return;
+  }
+  state.online = error.status !== 0;
+  toast(error.message, { type: 'error' });
+  render();
+}
+
+// --- Driver Trip Lifecycle --------------------------------------------------
 
 function applyTrip(trip) {
   const route = trip.route;
   const previous = state.trip?.route;
   const changed =
+    Boolean(trip.changed) ||
     !previous ||
     previous.distanceKm !== route.distanceKm ||
     previous.geometry.length !== route.geometry.length ||
-    String(previous.geometry[0]) !== String(route.geometry[0]);
+    String(previous.geometry[0]) !== String(route.geometry[0]) ||
+    String(previous.geometry.at(-1)) !== String(route.geometry.at(-1));
   state.trip = trip;
+  if (state.hospital) save('offlineRoute', { trip, hospital: state.hospital, savedAt: Date.now() });
   if (changed) {
     state.path = measure(route.geometry);
     Object.assign(state, { progress: 0, next: 1, offRoute: false });
+    voice.resetDedup();
     followRoute();
   }
 }
 
 function clearTrip() {
-  Object.assign(state, { trip: null, path: null, hospital: null, offRoute: false });
+  tripEpoch += 1;
+  Object.assign(state, { trip: null, path: null, hospital: null, offRoute: false, routing: false });
   save('trip', null);
+  save('offlineRoute', null);
+  voice.stop();
   render();
   loadHospitals();
 }
 
-/** Places the latest usable fix on the route. */
 function followRoute() {
   const { path, fix } = state;
   if (!path || !usable(fix)) return;
   const { offKm, progress, next } = snap(path, fix);
   state.offRoute = offKm > Math.max(0.05, fix.accuracy / 1000);
-  // Off the route, progress along it means nothing: keep the last value until the new route.
   if (!state.offRoute) Object.assign(state, { progress, next });
 }
 
 function startTrip() {
   const { hospital, fix, vehicle } = state;
+  if (state.routing) return;
+  state.routing = true;
+  text('finder-note', `Calculating route to ${hospital.name}…`);
   return serial(async () => {
-    if (state.trip || state.hospital !== hospital) return;
-    text('finder-note', `Finding the way to ${hospital.name}…`);
+    if (state.trip || state.hospital !== hospital) {
+      state.routing = false;
+      return;
+    }
+    const epoch = ++tripEpoch;
     try {
       const trip = await api('POST', '/trips', {
         origin: { latitude: fix.latitude, longitude: fix.longitude },
         destination: { latitude: hospital.latitude, longitude: hospital.longitude },
         vehicle
       });
+      if (epoch !== tripEpoch) return;
       state.online = true;
       state.sent = null;
       save('trip', { tripId: trip.tripId, hospital });
       applyTrip(trip);
+      openPanel('map');
+      toast(`Trip started to ${hospital.name}.`, { type: 'success' });
     } catch (error) {
+      if (epoch !== tripEpoch) return;
       state.hospital = null;
       fail(error);
+    } finally {
+      state.routing = false;
     }
     text('finder-note', '');
     render();
   });
 }
 
-function choose(hospital) {
-  if (state.trip) return;
+async function emergencyNav() {
+  if (state.routing) {
+    toast('Calculating route, please wait…', { type: 'info' });
+    return;
+  }
+  if (state.hospitals.length) return choose(state.hospitals[0]);
+  await loadHospitals();
+  if (state.hospitals.length) choose(state.hospitals[0]);
+  else toast('No nearby hospital found.', { type: 'error' });
+}
+
+function validHospitalCoords(hospital) {
+  return (
+    Number.isFinite(hospital?.latitude) &&
+    Number.isFinite(hospital?.longitude) &&
+    Math.abs(hospital.latitude) <= 90 &&
+    Math.abs(hospital.longitude) <= 180 &&
+    !(hospital.latitude === 0 && hospital.longitude === 0)
+  );
+}
+
+function isSameHospital(a, b) {
+  return Boolean(a && b && a.latitude === b.latitude && a.longitude === b.longitude && a.name === b.name);
+}
+
+async function choose(hospital) {
+  if (state.routing) {
+    toast('Calculating route, please wait…', { type: 'info' });
+    return;
+  }
+  if (!validHospitalCoords(hospital)) {
+    toast('Destination coordinates are invalid or missing.', { type: 'error' });
+    text('finder-note', `Cannot route to ${hospital?.name ?? 'hospital'}: invalid coordinates.`);
+    return;
+  }
+  if (state.trip && isSameHospital(state.hospital, hospital)) {
+    openPanel('navigation');
+    toast(`Already navigating to ${hospital.name}.`, { type: 'info' });
+    return;
+  }
+  if (state.trip) {
+    const oldTripId = state.trip.tripId;
+    tripEpoch += 1;
+    Object.assign(state, { trip: null, path: null, offRoute: false });
+    save('trip', null);
+    save('offlineRoute', null);
+    voice.stop();
+    await serial(async () => {
+      try {
+        await api('POST', `/trips/${oldTripId}/end`);
+      } catch {
+        // Ignore if already ended on server.
+      }
+    });
+  }
   state.hospital = hospital;
-  if (usable(state.fix) && !isStale(state.fix)) return startTrip();
-  text('finder-note', `Waiting for GPS, then routing to ${hospital.name}.`);
+  renderHospitalsList();
+  if (initialUsable(state.fix) && !isStale(state.fix)) {
+    if (!usable(state.fix)) {
+      toast(`GPS accuracy is ±${Math.round(state.fix.accuracy)} m. Starting route; live updates wait for ≤ 100 m.`, {
+        type: 'warning'
+      });
+    }
+    return startTrip();
+  }
+  text('finder-note', `Acquiring GPS location, then routing to ${hospital.name}…`);
   if (!state.watching) toggleGps();
+  if (!state.watching) state.hospital = null;
+  render();
 }
 
 function sendPosition() {
@@ -167,8 +835,9 @@ function sendPosition() {
   if (!trip || !shouldSend(fix, state.sent)) return;
   state.sent = { at: fix.at, sentAt: Date.now() };
   const { latitude, longitude, accuracy, speed } = fix;
+  const epoch = tripEpoch;
   serial(async () => {
-    if (state.trip?.tripId !== trip.tripId) return;
+    if (epoch !== tripEpoch || state.trip?.tripId !== trip.tripId) return;
     try {
       const update = await api('POST', `/trips/${trip.tripId}/positions`, {
         latitude,
@@ -176,12 +845,27 @@ function sendPosition() {
         accuracy,
         ...(speed !== null && speed >= 0 && { speedKph: Math.min(300, speed * 3.6) })
       });
+      if (epoch !== tripEpoch || state.trip?.tripId !== trip.tripId) return;
       state.online = true;
       applyTrip(update);
-      if (update.changed) toast('You left the route. Here is the new one.');
+      const sev = update.summary?.etaSeverity;
+      const delayMin = Math.max(1, Math.round((update.summary?.etaDiffSeconds ?? 0) / 60));
+      if (update.changed) {
+        toast('Route recalculated after deviation.', { type: 'warning' });
+        voice.speakInstruction('reroute', {}, { key: `reroute:${Date.now()}` });
+      } else if (update.offer?.reason === 'blocked_ahead') {
+        toast('Blockage affects your route. Alternative ready.', { type: 'warning' });
+      } else if (update.offer?.reason === 'faster' && (sev === 'critical' || sev === 'emergency')) {
+        toast(`Critical delay (+${delayMin} min). New route recommended.`, { type: 'error' });
+      } else if (update.offer?.reason === 'faster') {
+        toast(`ETA increased by ${delayMin} min. Alternative route found.`, { type: 'info' });
+      } else if (update.summary?.noAlternativeAvailable) {
+        toast('Critical delay detected. No suitable alternative route found.', { type: 'warning' });
+      }
+      if (state.activePanel === 'history') refreshStats();
       render();
     } catch (error) {
-      // Gone or ended elsewhere: there is nothing left to follow.
+      if (epoch !== tripEpoch) return;
       if (error.status === 404 || error.status === 409) clearTrip();
       fail(error);
     }
@@ -194,6 +878,7 @@ function acceptOffer() {
     if (!trip?.offer) return;
     try {
       applyTrip(await api('POST', `/trips/${trip.tripId}/accept`, { offerId: trip.offer.offerId }));
+      toast('Route updated successfully.', { type: 'success' });
     } catch (error) {
       fail(error);
     }
@@ -207,9 +892,15 @@ function keepCurrent() {
   render();
 }
 
-function endTrip() {
+async function endTrip() {
   const { trip } = state;
-  if (!trip || !window.confirm('End this trip?')) return;
+  if (!trip) return;
+  const confirmed = await confirmAction({
+    title: 'End active trip?',
+    message: 'Navigation and live position updates for this trip will stop.',
+    confirmLabel: 'End trip'
+  });
+  if (!confirmed) return;
   serial(async () => {
     try {
       await api('POST', `/trips/${trip.tripId}/end`);
@@ -217,6 +908,7 @@ function endTrip() {
       if (error.status !== 404) return fail(error);
     }
     clearTrip();
+    toast('Trip ended.', { type: 'info' });
   });
 }
 
@@ -232,17 +924,51 @@ async function resume() {
     if (!state.watching) toggleGps();
   } catch (error) {
     if (error.status === 404) save('trip', null);
-    else fail(error);
+    else if (error.status === 0) {
+      const cached = saved('offlineRoute');
+      if (cached?.trip?.tripId === stored.tripId) {
+        state.online = false;
+        state.hospital = cached.hospital;
+        applyTrip(cached.trip);
+        toast('Offline: loaded cached route.', { type: 'warning' });
+        render();
+        return;
+      }
+      fail(error);
+    } else fail(error);
   }
 }
 
-// --- Hospitals and reports ---------------------------------------------------
+// --- Hospitals & Reports ----------------------------------------------------
 
 const here = () => (usable(state.fix) ? state.fix : HOME);
 
+function renderHospitalsList() {
+  const listEl = byId('hospitals');
+  if (!listEl) return;
+  listEl.replaceChildren(
+    ...state.hospitals.map((hospital) =>
+      h(
+        'li',
+        null,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: isSameHospital(state.hospital, hospital) ? 'is-selected' : '',
+            onclick: () => choose(hospital)
+          },
+          h('strong', null, hospital.name),
+          h('span', null, `${hospital.distanceKm} km straight line · ${hospital.latitude.toFixed(4)}, ${hospital.longitude.toFixed(4)}`),
+          hospital.address && h('span', null, hospital.address)
+        )
+      )
+    )
+  );
+}
+
 let listRequest = 0;
 async function loadHospitals() {
-  if (!state.key || state.trip) return;
   const from = here();
   const request = ++listRequest;
   const query = new URLSearchParams({
@@ -254,38 +980,29 @@ async function loadHospitals() {
     const list = await api('GET', `/hospitals?${query}`);
     if (request !== listRequest) return;
     state.online = true;
+    state.hospitals = list;
     state.listedFrom = from;
-    text(
-      'finder-note',
-      !list.length
-        ? 'No hospital matches.'
-        : from === HOME
-          ? 'Distances from central Vadodara until GPS is on.'
-          : ''
-    );
-    byId('hospitals').replaceChildren(
-      ...list.map((hospital) =>
-        h(
-          'li',
-          null,
-          h(
-            'button',
-            { type: 'button', onclick: () => choose(hospital) },
-            h('strong', null, hospital.name),
-            h('span', null, `${hospital.distanceKm} km straight line`),
-            hospital.address && h('span', null, hospital.address)
-          )
-        )
-      )
-    );
+    if (!state.hospital && !state.trip) {
+      text(
+        'finder-note',
+        !list.length
+          ? 'No hospital matches.'
+          : from === HOME
+            ? 'Distances from central Vadodara until GPS is on.'
+            : `${list.length} hospital(s) sorted nearest first.`
+      );
+    }
+    renderHospitalsList();
   } catch (error) {
     fail(error);
   }
 }
 
+let loadingReports = false;
 async function loadReports() {
   state.reportsAt = Date.now();
-  if (!state.key) return;
+  if (loadingReports) return;
+  loadingReports = true;
   const bounds = new URLSearchParams(map.bounds());
   try {
     const [reports, incidents] = await Promise.all([
@@ -295,49 +1012,414 @@ async function loadReports() {
     state.reports = reports;
     state.incidents = incidents;
     state.online = true;
+    if (state.activePanel === 'incidents') renderIncidentsPanel();
     render();
   } catch (error) {
     if (error.status !== 401) state.online = error.status !== 0;
+  } finally {
+    loadingReports = false;
   }
 }
 
+let loadingTraffic = false;
 async function loadTraffic() {
   state.roadsAt = Date.now();
-  if (!state.key) return;
+  if (loadingTraffic) return;
+  loadingTraffic = true;
   try {
     state.roads = await api('GET', `/traffic?${new URLSearchParams(map.bounds())}`);
     render();
   } catch (error) {
     if (error.status !== 401) state.online = error.status !== 0;
+  } finally {
+    loadingTraffic = false;
   }
 }
 
-async function report(type) {
+async function report(type, description) {
   const { fix } = state;
-  if (!usable(fix) || isStale(fix)) return toast('Start GPS to report where you are.');
+  if (!usable(fix) || isStale(fix)) {
+    return toast('Start GPS to report where you are.', { type: 'warning' });
+  }
   try {
-    const { id } = await api('POST', '/reports', {
+    const res = await api('POST', '/reports', {
       latitude: fix.latitude,
       longitude: fix.longitude,
-      type
+      type,
+      ...(description && { description })
     });
-    toast('Reported. Thank you.', async () => {
-      await api('DELETE', `/reports/${id}`).then(loadReports, fail);
-      state.sent = null;
-    });
-    state.sent = null; // ask for a way round at once
+    if (res.deduplicated) {
+      toast('Similar blockage already reported nearby (within 100 m).', { type: 'info' });
+      return loadReports();
+    }
+    const { id } = res;
+    toast(
+      state.trip ? 'Road blockage reported. Checking if your route is affected…' : 'Road blockage reported.',
+      {
+        type: 'success',
+        undo: async () => {
+          await api('DELETE', `/reports/${id}`).then(loadReports, fail);
+          if (state.trip) state.sent = null;
+        }
+      }
+    );
+    if (state.trip) state.sent = null;
     loadReports();
   } catch (error) {
     fail(error);
   }
 }
 
-// --- GPS ---------------------------------------------------------------------
+// --- Organization Admin Fleet Data & SSE -----------------------------------
+
+let fleetEventSource = null;
+function disconnectFleetStream() {
+  if (fleetEventSource) {
+    fleetEventSource.close();
+    fleetEventSource = null;
+  }
+}
+
+function connectFleetStream() {
+  disconnectFleetStream();
+  if (!state.token || state.user?.role !== 'ORGANIZATION_ADMIN') return;
+  try {
+    const es = new EventSource(`/v1/fleet/stream?token=${encodeURIComponent(state.token)}`);
+    es.addEventListener('fleet', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.type === 'trip_started') toast('A driver started a new trip.', { type: 'info' });
+        else if (data.type === 'trip_ended') toast('A trip was completed.', { type: 'success' });
+        else if (data.type === 'rerouted') toast('Route deviation / reroute detected.', { type: 'warning' });
+        else if (data.type === 'incident_reported') toast(`Incident reported: ${data.type}`, { type: 'warning' });
+      } catch {
+        // ignore parse errors
+      }
+      loadFleet({ force: true });
+    });
+    fleetEventSource = es;
+  } catch {
+    // Fallback to periodic refresh
+  }
+}
+
+let loadingFleet = false;
+async function loadFleet({ force = false } = {}) {
+  if (!hasAuth() || loadingFleet) return;
+  if (!force && Date.now() - state.fleetAt < FLEET_EVERY_MS) return;
+  loadingFleet = true;
+  state.fleetAt = Date.now();
+  state.fleetLoading = !state.fleetOverview;
+  try {
+    if (state.token && (state.user?.role === 'ORGANIZATION_ADMIN' || state.user?.role === 'SUPER_ADMIN')) {
+      const overview = await fleetApi('GET', '/overview');
+      state.fleetOverview = overview;
+      state.fleetError = null;
+      state.fleetTrips = overview.ambulances
+        .map((a) => a.activeTrip)
+        .filter(Boolean);
+      state.online = true;
+      if (state.selectedAmbulanceId && !overview.ambulances.some((a) => a.id === state.selectedAmbulanceId)) {
+        state.selectedAmbulanceId = null;
+      }
+      renderAdminMetrics();
+    } else if (state.key) {
+      const [trips, vehicles] = await Promise.all([
+        api('GET', '/trips'),
+        api('GET', '/vehicles').catch(() => [])
+      ]);
+      state.fleetTrips = Array.isArray(trips) ? trips : [];
+      state.fleetVehicles = Array.isArray(vehicles) ? vehicles : [];
+      state.fleetError = null;
+      state.online = true;
+    }
+    if (state.clientRole === 'admin' && state.mode === 'control') renderSuperadminShell();
+    if (state.activePanel === 'trips') renderControlFleetList();
+    if (state.activePanel === 'search') renderControlSearch();
+    if (state.activePanel === 'navigation') renderControlNavDetails();
+    if (state.activePanel === 'history') refreshStats();
+    renderMap();
+  } catch (error) {
+    state.fleetError = error.message;
+    if (error.status !== 401) state.online = error.status !== 0;
+  } finally {
+    loadingFleet = false;
+    state.fleetLoading = false;
+  }
+}
+
+function matchesFleetFilter(amb, filter) {
+  if (filter === 'all') return true;
+  if (filter === 'active') return amb.operationalStatus === 'active';
+  if (filter === 'idle') return amb.operationalStatus === 'idle';
+  if (filter === 'offline') return amb.operationalStatus === 'offline';
+  if (filter === 'completed') return amb.completedTripsCount > 0;
+  if (filter === 'gps_unavailable') return amb.gps?.freshness !== 'live';
+  if (filter === 'deviation') return Boolean(amb.hasRouteDeviation);
+  if (filter === 'incident') return Boolean(amb.hasIncidentReported);
+  return true;
+}
+
+function filteredFleetAmbulances() {
+  const list = state.fleetOverview?.ambulances ?? [];
+  const q = state.controlQuery.trim().toLowerCase();
+  return list.filter((a) => {
+    if (!matchesFleetFilter(a, state.controlStatusFilter)) return false;
+    const sev = a.activeTrip?.etaSeverity ?? 'normal';
+    if (state.controlSeverityFilter !== 'all' && sev !== state.controlSeverityFilter) return false;
+    if (!q) return true;
+    const hay = `${a.displayName} ${a.callSign} ${a.id} ${a.assignedDriver?.fullName ?? ''} ${a.operationalStatus} ${a.gps?.freshness ?? ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function applyFleetFilter(filter, { openList = false } = {}) {
+  state.controlStatusFilter = filter;
+  for (const chip of document.querySelectorAll('[data-fleet-filter],[data-status-filter]')) {
+    const val = chip.dataset.fleetFilter ?? chip.dataset.statusFilter;
+    chip.classList.toggle('is-active', val === filter);
+  }
+  renderControlFleetList();
+  renderControlSearch();
+  renderMap();
+  if (openList) openPanel('trips');
+}
+
+function renderAdminMetrics() {
+  const container = byId('admin-metrics-chips');
+  if (!container) return;
+  if (state.fleetLoading && !state.fleetOverview) {
+    container.replaceChildren(h('span', { class: 'mr-metric-pill' }, h('span', null, 'Loading fleet metrics…')));
+    return;
+  }
+  if (state.fleetError && !state.fleetOverview) {
+    container.replaceChildren(h('span', { class: 'mr-metric-pill' }, h('span', null, `Error: ${state.fleetError}`)));
+    return;
+  }
+  const m = state.fleetOverview?.metrics;
+  if (!m) return;
+  const pills = [
+    ['Registered', m.totalRegisteredAmbulances, 'all'],
+    ['Active', m.activeAmbulances, 'active'],
+    ['Idle', m.idleAmbulances, 'idle'],
+    ['Offline', m.offlineAmbulances, 'offline'],
+    ['Active Trips', m.activeTrips, 'active'],
+    ['Completed', m.completedTrips, 'completed'],
+    ['Distance', `${m.totalDistanceTravelledKm} km`, 'all'],
+    ['Avg ETA', m.averageTripEtaSeconds ? duration(m.averageTripEtaSeconds) : '—', 'active'],
+    ['Est. Fuel', `${m.totalEstimatedFuelLitres} L`, 'all'],
+    ['Reroutes', m.totalReroutes, 'deviation'],
+    ['Incidents', m.activeReportedIncidents, 'incident'],
+    ['GPS Live/Stale/Off', `${m.gpsHealth.live}/${m.gpsHealth.stale}/${m.gpsHealth.unavailable}`, 'gps_unavailable'],
+    ['Utilization', `${m.fleetUtilizationPct}%`, 'active'],
+    ['Deviations', m.routeDeviationCount, 'deviation']
+  ];
+  container.replaceChildren(
+    ...pills.map(([label, val, filter]) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'mr-metric-pill',
+          onclick: () => applyFleetFilter(filter, { openList: true })
+        },
+        h('span', null, label),
+        h('strong', null, String(val))
+      )
+    )
+  );
+}
+
+function selectControlAmbulance(ambulanceId, { openPanel: panelToOpen = null } = {}) {
+  state.selectedAmbulanceId = ambulanceId;
+  const amb = state.fleetOverview?.ambulances?.find((a) => a.id === ambulanceId);
+  if (amb) {
+    state.selectedTripId = amb.activeTrip?.tripId ?? null;
+    if (amb.activeTrip?.route?.geometry?.length) {
+      map.fitPoints(amb.activeTrip.route.geometry);
+    } else if (amb.gps?.latitude != null) {
+      map.focusPoint(amb.gps.latitude, amb.gps.longitude, 15);
+    }
+  } else {
+    const veh = state.fleetVehicles.find((v) => v.id === ambulanceId);
+    if (veh) {
+      state.selectedTripId = veh.id;
+      if (veh.lastLatitude != null && veh.lastLongitude != null) {
+        map.focusPoint(veh.lastLatitude, veh.lastLongitude, 15);
+      }
+    }
+  }
+  renderControlFleetList();
+  renderControlSearch();
+  renderControlNavDetails();
+  renderSuperadminShell();
+  renderMap();
+  if (panelToOpen) openPanel(panelToOpen);
+}
+
+function selectControlTrip(tripId, { openPanel: panelToOpen = null } = {}) {
+  const amb = state.fleetOverview?.ambulances?.find((a) => a.activeTrip?.tripId === tripId);
+  if (amb) return selectControlAmbulance(amb.id, { openPanel: panelToOpen });
+  state.selectedTripId = tripId;
+  const veh = state.fleetVehicles.find((v) => v.id === tripId);
+  if (veh) {
+    state.selectedAmbulanceId = veh.id;
+    if (veh.lastLatitude != null && veh.lastLongitude != null) {
+      map.focusPoint(veh.lastLatitude, veh.lastLongitude, 15);
+    }
+  }
+  renderControlFleetList();
+  renderControlSearch();
+  renderControlNavDetails();
+  renderSuperadminShell();
+  renderMap();
+  if (panelToOpen) openPanel(panelToOpen);
+}
+
+let lastFleetRenderKey = '';
+function renderControlFleetList() {
+  const list = byId('control-fleet-list');
+  if (!list) return;
+  const all = state.fleetOverview?.ambulances ?? [];
+  const filtered = all.filter((a) => matchesFleetFilter(a, state.controlStatusFilter));
+  const m = state.fleetOverview?.metrics;
+  text(
+    'control-fleet-summary',
+    m
+      ? `${m.activeAmbulances} active · ${m.idleAmbulances} idle · ${m.offlineAmbulances} offline · ${all.length} vehicles (${state.controlStatusFilter})`
+      : 'Loading organization fleet…'
+  );
+  const key = `${state.selectedAmbulanceId ?? ''}:${state.controlStatusFilter}:${filtered.map((a) => `${a.id}:${a.operationalStatus}:${a.gps?.freshness}:${a.activeTrip?.reroutes ?? 0}`).join('|')}`;
+  if (key === lastFleetRenderKey) return;
+  lastFleetRenderKey = key;
+  if (!filtered.length) {
+    list.replaceChildren(h('li', { class: 'mr-note' }, 'No ambulances match this filter.'));
+    return;
+  }
+  list.replaceChildren(
+    ...filtered.map((a) => {
+      const trip = a.activeTrip;
+      return h(
+        'li',
+        null,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: a.id === state.selectedAmbulanceId ? 'is-selected' : '',
+            onclick: () => selectControlAmbulance(a.id, { openPanel: 'navigation' })
+          },
+          h('strong', null, `${a.displayName} (${a.callSign}) · ${a.operationalStatus.toUpperCase()}`),
+          h(
+            'span',
+            null,
+            trip
+              ? `Trip active · ${trip.remainingDistanceKm} / ${trip.route.distanceKm} km · ETA ${duration(trip.etaSeconds)} · Est. ${trip.fuel.estimatedFuelLitres} L`
+              : `Driver: ${a.assignedDriver?.fullName ?? 'Unassigned'} · GPS: ${a.gps.freshness} · Net: ${a.networkStatus}`
+          ),
+          h(
+            'span',
+            null,
+            `Completed: ${a.completedTripsCount} · Fuel Total: ${a.totalFuelConsumedLitres} L · Incidents: ${a.reportedIncidents.length}`
+          )
+        )
+      );
+    })
+  );
+}
+
+function renderControlSearch() {
+  const list = byId('control-search-results');
+  if (!list) return;
+  const matches = filteredFleetAmbulances();
+  text('control-search-note', `${matches.length} matching ambulance(s) in organization.`);
+  if (!matches.length) {
+    list.replaceChildren(h('li', { class: 'mr-note' }, 'No matching ambulances.'));
+    return;
+  }
+  list.replaceChildren(
+    ...matches.map((a) =>
+      h(
+        'li',
+        null,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: a.id === state.selectedAmbulanceId ? 'is-selected' : '',
+            onclick: () => selectControlAmbulance(a.id, { openPanel: 'navigation' })
+          },
+          h('strong', null, `${a.displayName} · ${a.operationalStatus}`),
+          h('span', null, `Driver: ${a.assignedDriver?.fullName ?? 'Unassigned'} · GPS: ${a.gps.freshness} · Net: ${a.networkStatus}`),
+          h(
+            'span',
+            null,
+            a.activeTrip
+              ? `ETA ${duration(a.activeTrip.etaSeconds)} · Reroutes: ${a.activeTrip.reroutes}`
+              : `Last seen: ${a.lastSeenAt ? formatTime(a.lastSeenAt) : 'Never'}`
+          )
+        )
+      )
+    )
+  );
+}
+
+function renderControlNavDetails() {
+  const amb = state.fleetOverview?.ambulances?.find((a) => a.id === state.selectedAmbulanceId);
+  show('control-nav-empty', !amb);
+  show('control-nav-details', Boolean(amb));
+  if (!amb) return;
+  const trip = amb.activeTrip;
+  const eff = trip?.efficiency;
+  const rows = [
+    ['Ambulance', `${amb.displayName} (${amb.callSign})`],
+    ['Vehicle ID', amb.id],
+    ['Assigned Driver', amb.assignedDriver ? `${amb.assignedDriver.fullName} (${amb.assignedDriver.email})` : 'Unassigned'],
+    ['Operational Status', amb.operationalStatus],
+    ['GPS Location', amb.gps.latitude != null ? `${amb.gps.latitude.toFixed(5)}, ${amb.gps.longitude.toFixed(5)}` : 'No GPS fix'],
+    ['GPS Freshness', `${amb.gps.freshness}${amb.gps.ageSeconds !== null ? ` (${amb.gps.ageSeconds}s ago)` : ''}`],
+    ['Last Update', amb.gps.recordedAt ? formatTime(amb.gps.recordedAt) : 'Never'],
+    ['Network Status', amb.networkStatus],
+    ['Trip Status', trip ? trip.status : 'Idle (no active trip)'],
+    ['Origin (A)', trip ? formatPoint(trip.origin) : '—'],
+    ['Destination (B)', trip ? formatPoint(trip.destination) : '—'],
+    ['Total Route Distance', trip ? `${trip.route.distanceKm} km` : '—'],
+    ['Distance Travelled', trip ? `${trip.distanceTravelledKm} km` : '—'],
+    ['Remaining Distance', trip ? `${trip.remainingDistanceKm} km` : '—'],
+    ['Current ETA', trip ? `${duration(trip.etaSeconds)} (${trip.etaSeverity})` : '—'],
+    ['Reroutes / Deviations', trip ? `${trip.reroutes} reroute(s) · ${trip.deviations} deviation(s)` : '0 / 0'],
+    ['Reported Incidents', String(amb.reportedIncidents?.length ?? 0)],
+    [
+      'Est. Fuel (Active Trip)',
+      trip ? `${trip.fuel.estimatedFuelLitres} L (Estimated: ${trip.fuel.basis})` : '0 L (No active trip)'
+    ],
+    [
+      'Est. Fuel (All Org Trips)',
+      `${amb.totalFuelConsumedLitres} L @ ${amb.fuelConsumptionLPer100km} L/100km (No tank telemetry)`
+    ],
+    [
+      'Route Efficiency',
+      eff?.hasValidBaseline
+        ? `Alt: ${eff.alternativeRouteDistanceKm} km (Diff: ${eff.distanceDifferenceKm} km, ETA diff: ${eff.etaDifferenceSeconds}s)`
+        : eff
+          ? 'No alternative route baseline available'
+          : '—'
+    ]
+  ];
+  byId('control-selected-dl').replaceChildren(
+    ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, String(v))])
+  );
+  const rateInput = byId('control-fuel-rate');
+  if (rateInput && document.activeElement !== rateInput) {
+    rateInput.value = String(amb.fuelConsumptionLPer100km);
+  }
+}
+
+// --- GPS --------------------------------------------------------------------
 
 let stopWatching = () => {};
-
-/** A phone that switches its screen off stops reporting GPS. */
 let screenLock = null;
+
 async function keepScreenOn() {
   if (!state.watching || document.visibilityState !== 'visible') return;
   if (screenLock && !screenLock.released) return;
@@ -350,8 +1432,48 @@ async function keepScreenOn() {
 function onFix(fix) {
   if (!state.watching) return;
   state.fix = fix;
+  state.gpsState = 'acquired';
   followRoute();
-  if (state.hospital && !state.trip && usable(fix)) startTrip();
+  // Only report vehicle GPS when Driver has enabled the vehicle logbook ("Enable").
+  if (
+    state.activeVehicle &&
+    state.vehicleDutyEnabled &&
+    usable(fix) &&
+    Date.now() - state.vehicleSentAt >= 3500
+  ) {
+    state.vehicleSentAt = Date.now();
+    api('POST', `/vehicles/${state.activeVehicle.id}/location`, {
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      accuracy: fix.accuracy,
+      ...(fix.speed !== null && fix.speed >= 0 && { speedKph: Math.min(300, fix.speed * 3.6) })
+    }).catch(() => {});
+  }
+  if (state.token && state.user?.role === 'DRIVER' && usable(fix) && !state.trip && Date.now() - state.lastDriverGpsAt >= 4000) {
+    state.lastDriverGpsAt = Date.now();
+    driverApi('POST', '/gps', {
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      accuracy: fix.accuracy,
+      ...(fix.speed !== null && fix.speed >= 0 && { speedKph: Math.min(300, fix.speed * 3.6) }),
+      ...(fix.heading !== null && { heading: fix.heading })
+    }).catch(() => {});
+  }
+  if (state.hospital && !state.trip) {
+    if (initialUsable(fix)) {
+      if (!usable(fix)) {
+        toast(`GPS accuracy is ±${Math.round(fix.accuracy)} m. Starting route; live updates wait for ≤ 100 m.`, {
+          type: 'warning'
+        });
+      }
+      startTrip();
+    } else {
+      const msg = `GPS accuracy is too weak (±${Math.round(fix.accuracy)} m). Move outdoors and select ${state.hospital.name} again.`;
+      state.hospital = null;
+      text('finder-note', msg);
+      toast(msg, { type: 'warning' });
+    }
+  } else if (state.trip) sendPosition();
   else if (usable(fix) && distanceKm(state.listedFrom ?? HOME, fix) > LIST_MOVED_KM) {
     state.listedFrom = fix;
     loadHospitals();
@@ -364,26 +1486,474 @@ function toggleGps() {
     stopWatching();
     screenLock?.release().catch(() => {});
     screenLock = null;
-    Object.assign(state, { watching: false, fix: null, sent: null });
+    Object.assign(state, { watching: false, gpsState: 'idle', fix: null, sent: null });
     return render();
   }
+  state.gpsState = 'initializing';
   const reason = unavailableReason();
-  if (reason) return toast(reason);
+  if (reason) {
+    state.gpsState = 'unavailable';
+    text('finder-note', reason);
+    toast(reason, { type: 'error' });
+    return render();
+  }
   state.watching = true;
+  state.gpsState = 'acquiring';
   keepScreenOn();
-  stopWatching = watchPosition(onFix, ({ denied, message }) => {
-    toast(message);
-    if (denied) toggleGps();
+  stopWatching = watchPosition(onFix, ({ kind, denied, message }) => {
+    state.gpsState = kind;
+    toast(message, { type: denied ? 'error' : 'warning' });
+    if (state.hospital && !state.trip) {
+      state.hospital = null;
+      text('finder-note', message);
+    }
+    if (denied) {
+      stopWatching();
+      screenLock?.release().catch(() => {});
+      screenLock = null;
+      Object.assign(state, { watching: false, fix: null, sent: null });
+    }
+    render();
   });
   render();
 }
 
-// --- Screen ------------------------------------------------------------------
+// --- Formatting & Stats -----------------------------------------------------
+
+function formatTime(iso) {
+  return iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+}
+
+function formatPoint(pt) {
+  return pt ? `${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}` : '—';
+}
 
 function duration(seconds) {
   const minutes = Math.max(1, Math.round(seconds / 60));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
+
+function renderStatsContent(s) {
+  const grid = byId('stats-grid');
+  const activeBox = byId('stats-active');
+  const chartBox = byId('stats-chart');
+  const recentBox = byId('stats-recent');
+  const detailBox = byId('stats-trip-detail');
+  if (detailBox) detailBox.classList.add('hidden');
+
+  const active = (s.recentTrips ?? []).find((t) => t.status === 'active');
+  if (active) {
+    activeBox.classList.remove('hidden');
+    activeBox.replaceChildren(
+      h('strong', null, 'Active Trip: '),
+      document.createTextNode(
+        `${active.distanceKm ?? '—'} km · ETA ${active.estimatedSeconds ? duration(active.estimatedSeconds) : '—'} · ${active.reroutes} reroute(s) · ${active.deviations} deviation(s)`
+      )
+    );
+  } else {
+    activeBox.classList.add('hidden');
+  }
+
+  const cards = [
+    { label: 'Total Trips', value: s.totalTrips, filter: 'all' },
+    { label: 'Active Trips', value: s.activeTrips, filter: 'active' },
+    { label: 'Completed Trips', value: s.completedTrips, filter: 'ended' },
+    { label: 'Distance Covered', value: `${s.totalDistanceKm} km`, filter: 'all' },
+    { label: 'Avg Est. Time', value: s.avgEstimatedSeconds !== null ? duration(s.avgEstimatedSeconds) : '—', filter: null },
+    { label: 'Avg Duration', value: s.avgDurationSeconds !== null ? duration(s.avgDurationSeconds) : '—', filter: null },
+    { label: 'Deviations', value: s.totalDeviations, filter: 'deviations' },
+    { label: 'Reroutes', value: s.totalReroutes, filter: 'reroutes' },
+    { label: 'Road Blockages', value: s.roadBlockageEvents, action: () => openPanel('incidents') },
+    { label: '12h Shift', value: s.shift ? `${s.shift.trips} (${s.shift.distanceKm} km)` : '0 (0 km)', filter: 'all' },
+    { label: 'Completion', value: s.analytics?.completionRatePct !== null ? `${s.analytics.completionRatePct}%` : '—', filter: 'ended' },
+    { label: 'Route Cache', value: s.routeCache ? `${s.routeCache.hits} hits / ${s.routeCache.size}` : '0 hits', filter: null }
+  ];
+
+  grid.replaceChildren(
+    ...cards.map(({ label, value, filter, action }) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: `drv-stat-card ${filter && state.statsFilter === filter ? 'is-active' : ''}`,
+          onclick: () => {
+            if (action) return action();
+            if (filter) {
+              state.statsFilter = filter;
+              renderStatsContent(s);
+            } else {
+              toast(`${label}: ${value}`, { type: 'info' });
+            }
+          }
+        },
+        h('span', null, label),
+        h('strong', null, String(value))
+      )
+    )
+  );
+
+  const totalEvents = s.totalDeviations + s.totalReroutes + s.roadBlockageEvents;
+  chartBox.classList.remove('hidden');
+  if (totalEvents > 0) {
+    const seg = (count, cls) => {
+      const el = h('div', { class: cls });
+      el.style.flexGrow = String(count);
+      return el;
+    };
+    chartBox.replaceChildren(
+      h('strong', null, 'Rerouting & Incident Breakdown'),
+      h(
+        'div',
+        { class: 'drv-chart-bar' },
+        seg(s.totalDeviations, 'drv-chart-seg-dev'),
+        seg(s.totalReroutes, 'drv-chart-seg-reroute'),
+        seg(s.roadBlockageEvents, 'drv-chart-seg-block')
+      ),
+      h(
+        'div',
+        { class: 'drv-chart-legend' },
+        h('span', null, `Deviations: ${s.totalDeviations}`),
+        h('span', null, `Reroutes: ${s.totalReroutes}`),
+        h('span', null, `Blockages: ${s.roadBlockageEvents}`)
+      )
+    );
+  } else {
+    chartBox.replaceChildren(h('p', { class: 'mr-note' }, 'No reroutes or blockage events recorded yet.'));
+  }
+
+  const allRecent = s.recentTrips ?? [];
+  const filteredRecent = allRecent.filter((t) => {
+    if (state.statsFilter === 'active') return t.status === 'active';
+    if (state.statsFilter === 'ended') return t.status === 'ended';
+    if (state.statsFilter === 'reroutes') return (t.reroutes ?? 0) > 0;
+    if (state.statsFilter === 'deviations') return (t.deviations ?? 0) > 0;
+    return true;
+  });
+
+  recentBox.classList.remove('hidden');
+  if (filteredRecent.length) {
+    recentBox.replaceChildren(
+      h('h3', null, `Recent Trip Activity (${state.statsFilter})`),
+      h(
+        'table',
+        { class: 'drv-recent-table' },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            h('th', null, 'Status'),
+            h('th', null, 'Dist'),
+            h('th', null, 'ETA'),
+            h('th', null, 'Reroutes'),
+            h('th', null, 'Started')
+          )
+        ),
+        h(
+          'tbody',
+          null,
+          ...filteredRecent.map((t) =>
+            h(
+              'tr',
+              {
+                onclick: async () => {
+                  try {
+                    const full = await api('GET', `/trips/${t.id}`);
+                    if (state.mode === 'control') {
+                      if (!state.fleetTrips.some((x) => x.tripId === full.tripId)) {
+                        state.fleetTrips = [full, ...state.fleetTrips];
+                      }
+                      return selectControlTrip(full.tripId, { openPanel: 'navigation' });
+                    }
+                    detailBox.classList.remove('hidden');
+                    detailBox.replaceChildren(
+                      h('strong', null, `Trip ${full.tripId.slice(0, 8)} · ${full.status}`),
+                      h(
+                        'dl',
+                        { class: 'mr-dl' },
+                        h('dt', null, 'Origin'),
+                        h('dd', null, formatPoint(full.origin)),
+                        h('dt', null, 'Destination'),
+                        h('dd', null, formatPoint(full.destination)),
+                        h('dt', null, 'Distance'),
+                        h('dd', null, `${full.route.distanceKm} km`),
+                        h('dt', null, 'ETA'),
+                        h('dd', null, duration(full.route.durationSeconds)),
+                        h('dt', null, 'Reroutes'),
+                        h('dd', null, String(full.summary?.reroutes ?? 0))
+                      )
+                    );
+                  } catch (err) {
+                    toast(err.message, { type: 'error' });
+                  }
+                }
+              },
+              h('td', null, h('span', { class: 'drv-badge', 'data-status': t.status }, t.status)),
+              h('td', null, t.distanceKm != null ? `${t.distanceKm} km` : '—'),
+              h('td', null, t.estimatedSeconds != null ? duration(t.estimatedSeconds) : '—'),
+              h('td', null, String(t.reroutes ?? 0)),
+              h('td', null, formatTime(t.createdAt))
+            )
+          )
+        )
+      )
+    );
+  } else {
+    recentBox.replaceChildren(h('p', { class: 'mr-note' }, 'No matching trip records found.'));
+  }
+}
+
+async function refreshStats() {
+  text('stats-status', 'Loading operational records…');
+  try {
+    if (state.token && state.user?.role === 'DRIVER') {
+      const driverTrips = await driverApi('GET', '/trips');
+      const totalDistanceKm =
+        Math.round(driverTrips.reduce((s, t) => s + (t.distanceTravelledKm || 0), 0) * 100) / 100;
+      const totalFuel =
+        Math.round(driverTrips.reduce((s, t) => s + (t.fuel?.estimatedFuelLitres || 0), 0) * 1000) / 1000;
+      const s = {
+        totalTrips: driverTrips.length,
+        activeTrips: driverTrips.filter((t) => t.status === 'active').length,
+        completedTrips: driverTrips.filter((t) => t.status === 'ended').length,
+        totalDistanceKm,
+        avgEstimatedSeconds: driverTrips.length
+          ? Math.round(driverTrips.reduce((acc, t) => acc + (t.etaSeconds || 0), 0) / driverTrips.length)
+          : null,
+        avgDurationSeconds: null,
+        totalDeviations: driverTrips.reduce((acc, t) => acc + (t.deviations || 0), 0),
+        totalReroutes: driverTrips.reduce((acc, t) => acc + (t.reroutes || 0), 0),
+        roadBlockageEvents: 0,
+        shift: { trips: driverTrips.length, distanceKm: totalDistanceKm },
+        analytics: {
+          completionRatePct: driverTrips.length
+            ? Math.round((driverTrips.filter((t) => t.status === 'ended').length / driverTrips.length) * 100)
+            : null
+        },
+        routeCache: null,
+        recentTrips: driverTrips.map((t) => ({
+          id: t.tripId,
+          status: t.status,
+          distanceKm: t.distanceTravelledKm || t.route?.distanceKm || 0,
+          estimatedSeconds: t.etaSeconds,
+          reroutes: t.reroutes,
+          deviations: t.deviations,
+          createdAt: t.createdAt,
+          fuelLitres: t.fuel?.estimatedFuelLitres ?? 0
+        }))
+      };
+      state.lastStatsData = s;
+      text(
+        'stats-status',
+        `Your trips: ${driverTrips.length} · Distance travelled: ${totalDistanceKm} km · Est. Fuel: ${totalFuel} L`
+      );
+      renderStatsContent(s);
+      return;
+    }
+
+    if (state.token && (state.user?.role === 'ORGANIZATION_ADMIN' || state.user?.role === 'SUPER_ADMIN')) {
+      const ov = await fleetApi('GET', '/overview');
+      state.fleetOverview = ov;
+      const m = ov.metrics;
+      const allTrips = await fleetApi('GET', '/trips?limit=50');
+      const s = {
+        totalTrips: m.activeTrips + m.completedTrips,
+        activeTrips: m.activeTrips,
+        completedTrips: m.completedTrips,
+        totalDistanceKm: m.totalDistanceTravelledKm,
+        avgEstimatedSeconds: m.averageTripEtaSeconds || null,
+        avgDurationSeconds: null,
+        totalDeviations: m.routeDeviationCount,
+        totalReroutes: m.totalReroutes,
+        roadBlockageEvents: m.activeReportedIncidents,
+        shift: { trips: m.activeTrips + m.completedTrips, distanceKm: m.totalDistanceTravelledKm },
+        analytics: {
+          completionRatePct:
+            m.activeTrips + m.completedTrips > 0
+              ? Math.round((m.completedTrips / (m.activeTrips + m.completedTrips)) * 100)
+              : null
+        },
+        routeCache: null,
+        recentTrips: allTrips.map((t) => ({
+          id: t.tripId,
+          status: t.status,
+          distanceKm: t.distanceTravelledKm || t.route?.distanceKm || 0,
+          estimatedSeconds: t.etaSeconds,
+          reroutes: t.reroutes,
+          deviations: t.deviations,
+          createdAt: t.createdAt
+        }))
+      };
+      state.lastStatsData = s;
+      text(
+        'stats-status',
+        `${ov.organization?.name ?? 'Organization'} · Est. Fuel: ${m.totalEstimatedFuelLitres} L · Utilization: ${m.fleetUtilizationPct}%`
+      );
+      renderStatsContent(s);
+      return;
+    }
+
+    const s = await api('GET', '/stats');
+    state.lastStatsData = s;
+    text('stats-status', '');
+    renderStatsContent(s);
+  } catch (error) {
+    text('stats-status', error.message);
+  }
+}
+
+function renderIncidentsPanel() {
+  show('driver-incident-form-wrap', state.mode === 'driver');
+  const list = byId('incidents-list');
+  const detailCard = byId('incident-detail-card');
+  if (!list) return;
+  const items = [
+    ...state.reports.map((r) => ({
+      id: r.id,
+      removable: true,
+      kind: 'Driver Report',
+      title: r.type.replace('_', ' '),
+      detail: r.description || formatPoint(r),
+      expiresAt: r.expiresAt,
+      latitude: r.latitude,
+      longitude: r.longitude
+    })),
+    ...state.incidents.map((i) => ({
+      id: null,
+      removable: false,
+      kind: 'External Incident',
+      title: i.description || 'Traffic delay',
+      detail: i.from || formatPoint(i),
+      expiresAt: null,
+      latitude: i.latitude,
+      longitude: i.longitude
+    }))
+  ];
+  text('incidents-note', items.length ? `${items.length} active item(s) in map bounds.` : 'No active incidents in map bounds.');
+  list.replaceChildren(
+    ...items.map((item) =>
+      h(
+        'li',
+        null,
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () => {
+              map.focusPoint(item.latitude, item.longitude, 15);
+              if (detailCard) {
+                detailCard.classList.remove('hidden');
+                detailCard.replaceChildren(
+                  h('strong', null, `${item.kind}: ${item.title}`),
+                  h('p', { class: 'mr-note' }, item.detail),
+                  h('p', { class: 'mr-note' }, `Coords: ${item.latitude.toFixed(5)}, ${item.longitude.toFixed(5)}`),
+                  item.expiresAt ? h('p', { class: 'mr-note' }, `Expires: ${formatTime(item.expiresAt)}`) : null,
+                  item.removable && item.id
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'mr-btn-outline mr-btn-sm',
+                          onclick: async () => {
+                            try {
+                              await api('DELETE', `/reports/${item.id}`);
+                              detailCard.classList.add('hidden');
+                              toast('Road report removed.', { type: 'info' });
+                              loadReports();
+                            } catch (err) {
+                              fail(err);
+                            }
+                          }
+                        },
+                        'Remove Report'
+                      )
+                    : null
+                );
+              }
+            }
+          },
+          h('strong', null, `${item.kind}: ${item.title}`),
+          h('span', null, item.detail)
+        )
+      )
+    )
+  );
+}
+
+function renderProfile() {
+  const isAdmin = state.clientRole === 'admin';
+  const drv = state.driverAccount;
+  const veh = state.activeVehicle;
+  show('btn-driver-logout', Boolean(drv));
+  text(
+    'driver-vehicle-status',
+    drv
+      ? veh
+        ? `Driver: ${drv.name} · Vehicle: ${veh.vehicleCode} (${veh.callSign}) · ${state.vehicleDutyEnabled ? 'ON DUTY (Logbook Enabled)' : 'OFF DUTY (Phone Only)'}`
+        : `Driver: ${drv.name} · No vehicle registered/selected yet.`
+      : 'Not logged in. Register your vehicle to get a Vehicle ID and enable tracking.'
+  );
+  show('btn-open-admin-login', !isAdmin);
+  show('btn-go-admin', isAdmin);
+  show('btn-admin-logout', isAdmin);
+  text(
+    'role-status-text',
+    isAdmin
+      ? 'Signed in as Superadmin (Owner). Full Fleet Control Room unlocked.'
+      : 'Using Driver mode (no login required). Sign in only for Superadmin Fleet Control.'
+  );
+  for (const btn of document.querySelectorAll('[data-set-mode]')) {
+    btn.classList.toggle('is-active', btn.dataset.setMode === state.mode);
+  }
+  const { fix, watching, online, lastApiMs } = state;
+  const ageS = fix ? Math.round((Date.now() - fix.at) / 1000) : null;
+  const rows = [
+    ['Interface', state.mode === 'control' ? 'Control Room' : 'Driver / Ambulance'],
+    ['GPS Status', watching ? (fix ? `±${Math.round(fix.accuracy)} m (${ageS}s ago${isStale(fix) ? ', stale' : ''})` : 'Searching') : 'Off'],
+    ['Coordinates', fix ? `${fix.latitude.toFixed(5)}, ${fix.longitude.toFixed(5)}` : 'Unavailable'],
+    ['Network', `${online ? 'Online' : 'Offline'}${lastApiMs !== null ? ` (${lastApiMs} ms)` : ''}`],
+    ['Voice Engine', voice.snapshot().supported ? voice.snapshot().status : 'Unsupported']
+  ];
+  byId('profile-health-dl').replaceChildren(
+    ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])
+  );
+  const a11yBtn = byId('btn-a11y');
+  if (a11yBtn) a11yBtn.textContent = state.a11y ? 'High Contrast: On' : 'High Contrast: Off';
+}
+
+function renderDriverTripDetails() {
+  const { trip, hospital, reports } = state;
+  show('driver-trip-empty', !trip);
+  show('driver-trip-active', Boolean(trip));
+  if (!trip) return;
+  const sum = trip.summary ?? {};
+  const orig = sum.originalRoute;
+  const history = (sum.rerouteHistory ?? [])
+    .map((e) => `${formatTime(e.at)} ${e.reason} (${e.severity})`)
+    .join('; ');
+  const rows = [
+    ['Trip ID', trip.tripId],
+    ['Status', trip.status],
+    ['Origin', formatPoint(trip.origin)],
+    ['Destination', `${hospital?.name ?? 'Hospital'} (${formatPoint(trip.destination)})`],
+    ['Started', formatTime(trip.createdAt)],
+    ['Total Distance', `${trip.route.distanceKm} km`],
+    ['Est. Travel Time', duration(trip.route.durationSeconds)],
+    ['ETA Severity', sum.etaSeverity ?? 'normal'],
+    ['Route Risk', sum.risk ? `${sum.risk.level} (${sum.risk.nearbyIncidents} nearby)` : 'low (0 nearby)'],
+    ['Route Changes', String(sum.reroutes ?? 0)],
+    ['Deviations', String(sum.deviations ?? 0)],
+    ['Active Blockages', String(reports.length)],
+    ['Original Route', orig ? `${orig.distanceKm} km (${duration(orig.durationSeconds)})` : '—'],
+    ['Reroute History', history || 'None']
+  ];
+  byId('trip-details-list').replaceChildren(
+    ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])
+  );
+}
+
+// --- Screen Rendering -------------------------------------------------------
 
 const arrived = () =>
   state.hospital && usable(state.fix) && distanceKm(state.fix, state.hospital) < ARRIVED_KM;
@@ -393,44 +1963,127 @@ function visibleOffer() {
   return offer && !(offer.reason === 'faster' && Date.now() < state.keepUntil) ? offer : null;
 }
 
-function offerText({ reason, savingSeconds, route }) {
-  if (reason === 'faster') return `Faster route: saves ${duration(savingSeconds)}.`;
-  return `Road reported blocked ahead. Another way takes ${duration(route.durationSeconds)}.`;
+function offerText({ reason, severity, savingSeconds, fuelSavedLiters, costSavedInr, route }) {
+  if (reason === 'blocked_ahead') {
+    return `Road blocked ahead. Detour takes ${duration(route.durationSeconds)}.`;
+  }
+  const prefix =
+    severity === 'emergency'
+      ? 'Emergency delay'
+      : severity === 'critical'
+        ? 'Critical delay'
+        : 'Faster route';
+  const eco =
+    fuelSavedLiters > 0 ? ` & ${fuelSavedLiters} L (₹${costSavedInr})` : '';
+  return `${prefix}: saves ${duration(savingSeconds)}${eco}.`;
 }
 
 function gpsLabel() {
-  const { watching, fix } = state;
+  const { watching, fix, gpsState } = state;
+  if (gpsState === 'denied') return 'GPS denied';
+  if (gpsState === 'unavailable') return 'GPS unavailable';
+  if (gpsState === 'timeout' && !fix) return 'GPS timeout';
   if (!watching) return 'GPS off';
-  if (!fix) return 'Finding GPS';
+  if (!fix) return gpsState === 'initializing' ? 'Init GPS' : 'Acquiring GPS';
   if (isStale(fix)) return 'GPS stale';
   return `GPS ±${Math.round(fix.accuracy)} m`;
 }
 
 function warning() {
   const { fix, watching, online, trip, offRoute } = state;
-  if (!online) return 'NO CONNECTION. The route is not being updated.';
+  if (!online) return 'OFFLINE CACHED ROUTE: live traffic & rerouting paused.';
   if (!watching) return 'GPS is off. The map does not show where you are.';
   if (fix && isStale(fix)) return 'NO NEW GPS POSITION. The map shows the last one received.';
   if (fix && !usable(fix)) return 'GPS is too inaccurate to navigate by.';
   if (offRoute) return 'Off the route.';
   if (trip.route.blocksIgnored) return 'No way avoids the reported block. Take care.';
+  if (trip.summary?.noAlternativeAvailable) return 'Route delay detected. No better alternative route available.';
+  const sev = trip.summary?.etaSeverity;
+  if (sev === 'emergency') return 'EMERGENCY DELAY: +10 min or more ETA increase.';
+  if (sev === 'critical') return 'CRITICAL DELAY: +5 min or more ETA increase.';
+  if (sev === 'warning') return 'WARNING: Route ETA increased by 3–5 min.';
   return '';
 }
 
-function renderGuide() {
-  const { trip, progress, hospital } = state;
+function fallbackOptimization(route, vehicle = { type: 'ambulance' }) {
+  if (!route?.distanceKm || !route?.durationSeconds) return null;
+  const profiles = {
+    two_wheeler: { kmPerLiter: 45, price: 100, co2: 2.31 },
+    car: { kmPerLiter: 15, price: 100, co2: 2.31 },
+    ambulance: { kmPerLiter: 10, price: 95, co2: 2.68 },
+    truck: { kmPerLiter: 5, price: 95, co2: 2.68 },
+    bus: { kmPerLiter: 5, price: 95, co2: 2.68 }
+  };
+  const p = profiles[vehicle?.type] ?? profiles.ambulance;
+  const avgSpeedKph = Math.round((route.distanceKm / (route.durationSeconds / 3600)) * 10) / 10;
+  const turnCount = (route.steps ?? []).filter((s) => s.turn && s.turn !== 'straight' && s.turn !== 'arrive').length;
+  const speedPenalty = avgSpeedKph > 0 && avgSpeedKph < 25 ? 1 + Math.min(0.35, (25 - avgSpeedKph) / 50) : 1;
+  const turnPenalty = 1 + Math.min(0.18, turnCount * 0.008);
+  const fuelLiters = Math.round((route.distanceKm / p.kmPerLiter) * speedPenalty * turnPenalty * 1000) / 1000;
+  return {
+    fuelLiters,
+    fuelCostInr: Math.round(fuelLiters * p.price * 10) / 10,
+    co2Kg: Math.round(fuelLiters * p.co2 * 1000) / 1000,
+    avgSpeedKph,
+    turnCount,
+    hurdleCount: 0,
+    candidatesEvaluated: 0
+  };
+}
+
+function renderDriverNavigation() {
+  const { trip, progress, hospital, fix } = state;
+  show('nav-empty', !trip);
+  show('nav-active', Boolean(trip));
+  show('active-hud', state.mode === 'driver' && Boolean(trip));
+  if (!trip) return;
+
   const { route, traffic } = trip;
   const done = arrived();
   const next = nextManeuver(route.steps, progress * route.distanceKm, route.distanceKm);
+  const remKm = `${(route.distanceKm * (1 - progress)).toFixed(1)} km`;
+  const eta = done ? 'Arrived' : duration(route.durationSeconds * (1 - progress));
+
+  // Panel details
   setIcon(byId('turn-icon'), done ? 'flag' : next.icon);
   text('turn-title', done ? 'Arrived' : next.title);
   text('turn-distance', done ? '' : formatMeters(next.km));
   text('turn-street', done ? 'Press End trip' : next.street ? `onto ${next.street}` : '');
-  text('destination-name', hospital.name);
-  text('nav-distance', `${(route.distanceKm * (1 - progress)).toFixed(1)} km`);
-  const eta = done ? 'Arrived' : duration(route.durationSeconds * (1 - progress));
+  text('destination-name', hospital?.name ?? 'Hospital');
+  text('nav-distance', remKm);
   text('nav-eta', eta);
-  text('arrival-in', eta);
+  const moving = fix && !isStale(fix) && fix.speed !== null;
+  text('nav-speed', moving ? `${Math.round(fix.speed * 3.6)} km/h` : '—');
+  text('nav-reroutes', String(trip.summary?.reroutes ?? 0));
+  const opt = route.optimization ?? fallbackOptimization(route, state.vehicle);
+  const estFuel = trip.fuel;
+  text(
+    'nav-fuel',
+    estFuel
+      ? `${estFuel.estimatedFuelLitres} L (est.)`
+      : opt
+        ? `${opt.fuelLiters} L · ₹${opt.fuelCostInr}`
+        : '—'
+  );
+  text('nav-co2', opt ? `${opt.co2Kg} kg · ${opt.turnCount} turns` : '—');
+  text('hud-opt', opt ? `Fuel ${opt.fuelLiters} L (₹${opt.fuelCostInr}) · CO₂ ${opt.co2Kg} kg · ${opt.turnCount} turns` : '');
+  if (opt) {
+    const sv = opt.savings;
+    const savedParts = [];
+    if (sv?.savedFuelLiters > 0) savedParts.push(`${sv.savedFuelLiters} L (₹${sv.savedCostInr})`);
+    if (sv?.savedCo2Kg > 0) savedParts.push(`${sv.savedCo2Kg} kg CO₂`);
+    if (sv?.turnsAvoided > 0) savedParts.push(`${sv.turnsAvoided} turns avoided`);
+    text(
+      'nav-opt-note',
+      savedParts.length
+        ? `Evaluated ${opt.candidatesEvaluated} routes · Saved ${savedParts.join(', ')}`
+        : opt.candidatesEvaluated
+          ? `Evaluated ${opt.candidatesEvaluated} route(s) · ${opt.avgSpeedKph} km/h avg · ${opt.hurdleCount} hurdle(s)`
+          : `${opt.avgSpeedKph} km/h avg speed estimate`
+    );
+  } else {
+    text('nav-opt-note', '');
+  }
   text(
     'traffic-note',
     traffic.simulatedRoadSegments
@@ -439,20 +2092,123 @@ function renderGuide() {
         ? `Live traffic on ${traffic.liveRoadSegments} road segments; normal speeds elsewhere.`
         : 'No live traffic yet: time is based on normal road speeds.'
   );
+
+  // Compact Active HUD (Image 2 style)
+  setIcon(byId('hud-turn-icon'), done ? 'flag' : next.icon);
+  text('hud-turn-distance', done ? 'Arrived' : formatMeters(next.km));
+  text('hud-turn-street', done ? hospital?.name ?? 'Destination' : next.street || next.title);
+  const speedKmh = moving ? Math.round(fix.speed * 3.6) : 0;
+  text('hud-speed', String(speedKmh));
+  text('hud-eta', eta);
+  text('hud-dist', remKm);
+  const hudVoiceEl = byId('hud-voice-icon');
+  if (hudVoiceEl) {
+    const vs = voice.snapshot();
+    setIcon(hudVoiceEl, !vs.supported || !vs.enabled || vs.muted ? 'volume-x' : 'volume-2');
+  }
+  const thenEl = byId('hud-then-next');
+  if (thenEl) {
+    const currentKm = progress * route.distanceKm;
+    const afterStep = (route.steps ?? []).find((s) => s.atKm > currentKm + next.km + 0.05);
+    if (!done && afterStep) {
+      thenEl.textContent = `Then ${afterStep.instruction ?? afterStep.street ?? ''}`;
+      thenEl.classList.remove('hidden');
+    } else {
+      thenEl.classList.add('hidden');
+    }
+  }
+
   const message = warning();
   show('warning', Boolean(message));
   if (byId('warning').textContent !== message) text('warning', message);
+
   const offer = visibleOffer();
   show('offer', Boolean(offer));
   const wording = offer ? offerText(offer) : '';
   if (byId('offer-text').textContent !== wording) text('offer-text', wording);
+
+  // Voice announcement (deduplicated inside voice controller)
+  if (done) {
+    voice.speakInstruction('arrived', { name: hospital?.name ?? 'hospital' }, { key: `arrived:${trip.tripId}` });
+  } else if (state.watching && next.km <= 0.35) {
+    const stepKey = `step:${next.title}:${next.street ?? ''}`;
+    voice.speakInstruction('turn', { title: next.title, street: next.street }, { key: stepKey });
+  }
 }
 
 function renderMap() {
+  if (state.mode === 'control') {
+    if (state.fleetOverview?.ambulances?.length) {
+      const visibleAmbulances = filteredFleetAmbulances();
+      const selectedAmb = visibleAmbulances.find((a) => a.id === state.selectedAmbulanceId) ?? null;
+      const ambulances = visibleAmbulances.map((a) => ({
+        id: a.id,
+        displayName: a.displayName,
+        status: a.operationalStatus,
+        gpsFreshness: a.gps?.freshness ?? 'unavailable',
+        lat: a.gps?.latitude ?? a.activeTrip?.origin?.latitude ?? null,
+        lng: a.gps?.longitude ?? a.activeTrip?.origin?.longitude ?? null,
+        route: a.activeTrip?.route ?? null,
+        destination: a.activeTrip?.destination ?? null,
+        hasDeviation: Boolean(a.hasRouteDeviation),
+        hasIncident: Boolean(a.hasIncidentReported),
+        etaLabel: a.activeTrip?.etaSeconds ? duration(a.activeTrip.etaSeconds) : a.operationalStatus
+      }));
+
+      map.show({
+        key: selectedAmb ? `ctrl:${selectedAmb.id}` : 'ctrl:fleet',
+        path: null,
+        position: null,
+        accuracy: null,
+        driving: false,
+        hospital: null,
+        offer: null,
+        reports: state.fleetOverview?.incidents ?? state.reports,
+        incidents: state.incidents,
+        roads: state.roads,
+        ambulances,
+        selectedAmbulanceId: state.selectedAmbulanceId ?? ''
+      });
+      return;
+    }
+
+    const selectedVeh = state.fleetVehicles.find((v) => v.id === state.selectedTripId || v.id === state.selectedAmbulanceId) ?? null;
+    const ambulances = state.fleetVehicles
+      .filter((v) => v.lastLatitude != null && v.lastLongitude != null)
+      .map((v) => ({
+        id: v.id,
+        tripId: v.id,
+        shortId: v.vehicleCode,
+        displayName: `${v.vehicleCode} · ${v.callSign}`,
+        status: v.dutyEnabled ? 'active' : 'ended',
+        gpsFreshness: v.dutyEnabled ? 'live' : 'unavailable',
+        lat: v.lastLatitude,
+        lng: v.lastLongitude,
+        etaLabel: v.dutyEnabled
+          ? (v.lastSpeedKph != null ? `${Math.round(v.lastSpeedKph)} km/h` : 'On Duty')
+          : 'Off Duty'
+      }));
+
+    map.show({
+      key: selectedVeh ? `ctrl:veh:${selectedVeh.id}:${selectedVeh.lastLatitude ?? 0}` : `ctrl:fleet:${ambulances.length}`,
+      path: null,
+      position: null,
+      accuracy: null,
+      driving: false,
+      hospital: null,
+      offer: null,
+      reports: state.reports,
+      incidents: state.incidents,
+      roads: state.roads,
+      ambulances,
+      selectedAmbulanceId: state.selectedTripId ?? state.selectedAmbulanceId ?? ''
+    });
+    return;
+  }
+
   const { trip, path, fix, hospital, progress, offRoute } = state;
   let position = null;
   if (fix) {
-    // Direction of travel: the phone's while moving, else the road's, else the last one known.
     if (fix.heading !== null && fix.speed > HEADING_MPS) state.heading = fix.heading;
     else if (path && !offRoute) state.heading = pointAt(path, progress).heading;
     position = { ...fix, heading: state.heading, next: state.next };
@@ -469,99 +2225,518 @@ function renderMap() {
     offer: visibleOffer()?.route.geometry,
     reports: state.reports,
     incidents: state.incidents,
-    roads: state.roads
+    roads: state.roads,
+    ambulances: [],
+    selectedAmbulanceId: ''
   });
+}
+
+let lastAdminFleetKey = '';
+function renderSuperadminShell() {
+  const vehicles = state.fleetVehicles ?? [];
+  const onDutyCount = vehicles.filter((v) => v.dutyEnabled).length;
+  const offDutyCount = vehicles.length - onDutyCount;
+  const liveGpsCount = vehicles.filter((v) => v.dutyEnabled && v.lastLatitude != null && v.lastLongitude != null).length;
+  text('admin-fleet-pill', `On Duty: ${onDutyCount} · Registered: ${vehicles.length}`);
+
+  const q = state.adminQuery.trim().toLowerCase();
+  const filtered = vehicles.filter((v) => {
+    if (state.adminStatusFilter === 'active' && !v.dutyEnabled) return false;
+    if (state.adminStatusFilter === 'inactive' && v.dutyEnabled) return false;
+    if (!q) return true;
+    const hay = `${v.vehicleCode} ${v.callSign} ${v.vehicleType ?? ''} ${v.driverName ?? ''} ${v.driverPhone ?? ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  const listKey = `${state.selectedTripId ?? ''}:${state.adminStatusFilter}:${q}:${filtered.map((v) => `${v.id}:${v.dutyEnabled}:${v.lastLocationAt ?? ''}`).join('|')}`;
+  if (listKey !== lastAdminFleetKey) {
+    lastAdminFleetKey = listKey;
+    const listEl = byId('admin-fleet-list');
+    if (listEl) {
+      if (!filtered.length) {
+        listEl.replaceChildren(
+          h('li', { class: 'mr-note' }, vehicles.length ? 'No registered vehicles match this filter.' : 'No registered vehicles yet.')
+        );
+      } else {
+        listEl.replaceChildren(
+          ...filtered.map((v) =>
+            h(
+              'li',
+              null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: v.id === state.selectedTripId ? 'is-selected' : '',
+                  onclick: () => selectControlTrip(v.id)
+                },
+                h('strong', null, `${v.vehicleCode} · ${v.callSign}`),
+                h(
+                  'span',
+                  null,
+                  `Driver: ${v.driverName || 'Unassigned'} · ${v.dutyEnabled ? 'ON DUTY (Active)' : 'OFF DUTY (Inactive)'}`
+                ),
+                h(
+                  'span',
+                  null,
+                  v.lastLatitude != null && v.lastLongitude != null
+                    ? `GPS: ${v.lastLatitude.toFixed(4)}, ${v.lastLongitude.toFixed(4)}${v.lastSpeedKph != null ? ` · ${Math.round(v.lastSpeedKph)} km/h` : ''}`
+                    : 'No GPS recorded yet'
+                )
+              )
+            )
+          )
+        );
+      }
+    }
+  }
+
+  const sel = vehicles.find((v) => v.id === state.selectedTripId) ?? null;
+  show('admin-selected-empty', !sel);
+  show('admin-selected-details', Boolean(sel));
+  if (sel) {
+    const rows = [
+      ['Vehicle ID', sel.vehicleCode],
+      ['Call Sign', sel.callSign],
+      ['Type', (sel.vehicleType ?? 'unit').toUpperCase()],
+      ['Driver', sel.driverName ? `${sel.driverName} (${sel.driverPhone || '—'})` : 'Unassigned'],
+      ['Logbook Status', sel.dutyEnabled ? 'ON DUTY (Active)' : 'OFF DUTY (Inactive)'],
+      ['Duty Started', sel.dutyStartedAt ? formatTime(sel.dutyStartedAt) : '—'],
+      [
+        'Last Vehicle GPS',
+        sel.lastLatitude != null && sel.lastLongitude != null
+          ? `${sel.lastLatitude.toFixed(5)}, ${sel.lastLongitude.toFixed(5)}`
+          : 'Unavailable'
+      ],
+      ['Speed', sel.lastSpeedKph != null ? `${Math.round(sel.lastSpeedKph)} km/h` : '—'],
+      ['Last Update', sel.lastLocationAt ? formatTime(sel.lastLocationAt) : '—'],
+      ['Road Blocks', String(state.reports.length)]
+    ];
+    byId('admin-selected-dl')?.replaceChildren(
+      ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])
+    );
+  }
+
+  const kpiGrid = byId('admin-kpi-grid');
+  if (kpiGrid) {
+    const kpis = [
+      ['Registered', vehicles.length],
+      ['On Duty', onDutyCount],
+      ['Off Duty', offDutyCount],
+      ['Live GPS', liveGpsCount],
+      ['Road Blocks', state.reports.length],
+      ['Traffic Inc.', state.incidents.length]
+    ];
+    kpiGrid.replaceChildren(
+      ...kpis.map(([label, val]) =>
+        h('div', { class: 'drv-stat-card' }, h('span', null, label), h('strong', null, String(val)))
+      )
+    );
+  }
 }
 
 function render() {
-  const { trip, fix, watching, online, vehicle } = state;
-  show('finder', !trip);
-  show('guide', Boolean(trip));
-  if (trip) renderGuide();
-  else text('arrival-in', '—');
-  const moving = fix && !isStale(fix) && fix.speed !== null;
-  text('nav-speed', moving ? `${Math.round(fix.speed * 3.6)} km/h` : '—');
+  const isRbacUser = Boolean(state.user && state.token);
+  const isAdmin = isRbacUser
+    ? state.user.role === 'ORGANIZATION_ADMIN' || state.user.role === 'SUPER_ADMIN'
+    : state.clientRole === 'admin';
+  const isControl = isAdmin && state.mode === 'control';
+  const appEl = document.querySelector('.mr-app');
+  if (appEl) {
+    appEl.classList.toggle('is-navigating', !isControl && Boolean(state.trip));
+    appEl.classList.toggle('is-superadmin', false);
+  }
+  show('superadmin-shell', false);
+  show('admin-metrics-bar', isControl);
+  show('btn-mode-toggle', !isRbacUser && isAdmin);
+  show('workspace-mode-block', !isRbacUser && isAdmin);
+
+  const modeBtn = byId('btn-mode-toggle');
+  if (modeBtn) modeBtn.classList.toggle('is-control', isControl);
+  if (isRbacUser) {
+    const orgName = state.user.tenant?.name ?? '';
+    const vehName = state.user.ambulance?.displayName ?? '';
+    text('mode-label', isControl ? `Org Admin · ${orgName}` : `Driver${vehName ? ` · ${vehName}` : ''}`);
+  } else {
+    text('mode-label', isControl ? 'Control Room' : 'Driver');
+  }
+
+  // Toggle mode-specific views inside panels
+  show('driver-search-view', !isControl);
+  show('control-search-view', isControl);
+  text('search-panel-title', isControl ? 'Search Fleet & Trips' : 'Search Hospitals');
+
+  show('driver-nav-view', !isControl);
+  show('control-nav-view', isControl);
+  text('nav-panel-title', isControl ? 'Selected Ambulance' : 'Navigation');
+
+  show('driver-trips-view', !isControl);
+  show('control-trips-view', isControl);
+  text('trips-panel-title', isControl ? 'Live Fleet Trips' : 'Live Trip');
+
+  show('btn-vehicle-enable', !isControl);
+  show('btn-gps-quick', !isControl);
+  show('btn-voice', !isControl);
+
+  const vehBtn = byId('btn-vehicle-enable');
+  if (vehBtn) {
+    vehBtn.classList.toggle('is-enabled', state.vehicleDutyEnabled);
+    text(
+      'vehicle-enable-label',
+      state.vehicleDutyEnabled && state.activeVehicle
+        ? `On Duty · ${state.activeVehicle.vehicleCode}`
+        : state.activeVehicle
+          ? `Enable · ${state.activeVehicle.vehicleCode}`
+          : 'Enable'
+    );
+  }
+
   text('gps-state', gpsLabel());
-  text('net-state', online ? 'Online' : 'Offline');
-  setIcon(byId('net-icon'), online ? 'wifi' : 'wifi-off');
-  setIcon(byId('gps-icon'), watching ? 'pause' : 'play');
-  text('gps-label', watching ? 'Stop GPS' : 'Start GPS');
-  text('vehicle-name', VEHICLE_NAMES[vehicle.type]);
-  byId('btn-vehicle').disabled = Boolean(trip);
-  byId('btn-end').disabled = !trip;
-  byId('btn-report').disabled = !(online && usable(fix));
+  text('net-state', state.online ? 'Online' : 'Offline');
+  setIcon(byId('net-icon'), state.online ? 'wifi' : 'wifi-off');
+
+  setIcon(byId('gps-quick-icon'), state.watching ? 'pause' : 'play');
+  text('gps-quick-label', state.watching ? 'Stop GPS' : 'Start GPS');
+  if (byId('gps-icon')) {
+    setIcon(byId('gps-icon'), state.watching ? 'pause' : 'play');
+    text('gps-label', state.watching ? 'Stop GPS' : 'Start GPS');
+  }
+  if (byId('btn-end')) byId('btn-end').disabled = !state.trip;
+
+  if (!isControl) {
+    renderDriverNavigation();
+    renderDriverTripDetails();
+  } else {
+    show('active-hud', false);
+    renderAdminMetrics();
+    renderControlFleetList();
+    renderControlNavDetails();
+  }
+
+  renderVoiceControls();
   renderMap();
 }
 
-// --- Wiring ------------------------------------------------------------------
+// --- Wiring -----------------------------------------------------------------
 
 function wire() {
-  byId('key-dialog').addEventListener('cancel', (event) => {
-    if (!state.key) event.preventDefault();
-  });
-  byId('key-form').addEventListener('submit', async (event) => {
+  // Navigation rail & close buttons
+  for (const btn of document.querySelectorAll('.mr-nav-btn')) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.nav;
+      if (target === 'map' || state.activePanel === target) openPanel('map');
+      else openPanel(target);
+    });
+  }
+  for (const btn of document.querySelectorAll('[data-close-panel]')) {
+    btn.addEventListener('click', () => openPanel('map'));
+  }
+
+  // Mode & Theme switching
+  byId('btn-mode-toggle').addEventListener('click', () =>
+    setMode(state.mode === 'driver' ? 'control' : 'driver')
+  );
+  for (const btn of document.querySelectorAll('[data-set-mode]')) {
+    btn.addEventListener('click', () => setMode(btn.dataset.setMode));
+  }
+  byId('btn-theme').addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
+  for (const btn of document.querySelectorAll('[data-set-theme]')) {
+    btn.addEventListener('click', () => setThemePref(btn.dataset.setTheme));
+  }
+
+  // Driver Login, Vehicle Registration & ELD Logbook Enable
+  byId('btn-vehicle-enable')?.addEventListener('click', toggleVehicleEnable);
+  byId('btn-open-driver-modal')?.addEventListener('click', openDriverModal);
+  byId('btn-driver-logout')?.addEventListener('click', signOutDriver);
+  byId('driver-modal-close')?.addEventListener('click', () => byId('driver-modal').close());
+  for (const btn of document.querySelectorAll('[data-drv-auth]')) {
+    btn.addEventListener('click', () => {
+      state.driverAuthMode = btn.dataset.drvAuth;
+      show('driver-auth-error', false);
+      renderDriverModal();
+    });
+  }
+  byId('driver-auth-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    state.key = byId('key-input').value.trim();
+    show('driver-auth-error', false);
+    const name = byId('drv-name').value.trim();
+    const phone = byId('drv-phone').value.trim();
+    const password = byId('drv-password').value;
+    const isReg = state.driverAuthMode === 'register';
     try {
-      await api('GET', '/reports?south=0&north=0&west=0&east=0');
+      const data = await api('POST', isReg ? '/drivers/register' : '/drivers/login', {
+        ...(isReg && { name }),
+        phone,
+        password
+      });
+      state.driverAccount = data.driver;
+      state.driverVehicles = data.vehicles ?? [];
+      state.activeVehicle = state.driverVehicles[0] ?? null;
+      state.vehicleDutyEnabled = Boolean(state.activeVehicle?.dutyEnabled);
+      if (state.activeVehicle) state.vehicle = { type: state.activeVehicle.vehicleType || 'ambulance' };
+      save('driverAccount', state.driverAccount);
+      save('driverVehicles', state.driverVehicles);
+      save('activeVehicle', state.activeVehicle);
+      save('vehicleDutyEnabled', state.vehicleDutyEnabled);
+      save('vehicle', state.vehicle);
+      byId('drv-password').value = '';
+      renderDriverModal();
+      renderProfile();
+      render();
+      toast(`Welcome, ${data.driver.name}.`, { type: 'success' });
     } catch (error) {
-      return text('key-error', error.status === 401 ? 'That key was not accepted.' : error.message);
+      text('driver-auth-error', error.message);
+      show('driver-auth-error', true);
     }
-    save('key', state.key);
-    byId('key-input').value = '';
-    byId('key-dialog').close();
-    await resume();
-    loadHospitals();
-    loadReports();
-    loadTraffic();
-    map.refreshTrafficTiles();
   });
-  byId('btn-key').addEventListener('click', () => askKey());
-  byId('btn-vehicle').addEventListener('click', () => {
-    const form = byId('vehicle-form');
-    for (const field of form.querySelectorAll('[name]')) {
-      field.value = state.vehicle[field.name] ?? '';
+  byId('vehicle-register-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    show('vehicle-reg-error', false);
+    if (!state.driverAccount) return;
+    const callSign = byId('veh-callsign').value.trim();
+    const vehicleType = byId('veh-type').value;
+    try {
+      const vehicle = await api('POST', '/vehicles', {
+        driverId: state.driverAccount.id,
+        callSign,
+        vehicleType
+      });
+      state.driverVehicles = [vehicle, ...state.driverVehicles];
+      state.activeVehicle = vehicle;
+      state.vehicleDutyEnabled = false;
+      state.vehicle = { type: vehicle.vehicleType || 'ambulance' };
+      save('driverVehicles', state.driverVehicles);
+      save('activeVehicle', vehicle);
+      save('vehicleDutyEnabled', false);
+      save('vehicle', state.vehicle);
+      byId('veh-callsign').value = '';
+      renderDriverModal();
+      renderProfile();
+      render();
+      toast(`Registered ${vehicle.vehicleCode} (${vehicle.callSign}). Tap Enable when seated in vehicle.`, {
+        type: 'success'
+      });
+    } catch (error) {
+      text('vehicle-reg-error', error.message);
+      show('vehicle-reg-error', true);
     }
-    byId('vehicle-dialog').showModal();
   });
-  byId('vehicle-form').addEventListener('submit', (event) => {
-    const entries = [...new FormData(event.target)]
-      .filter(([, value]) => value !== '')
-      .map(([name, value]) => [name, name === 'type' ? value : Number(value)]);
-    state.vehicle = Object.fromEntries(entries);
-    save('vehicle', state.vehicle);
-    render();
+
+  // Superadmin Login Modal & Role Controls
+  byId('admin-login-cancel')?.addEventListener('click', () => byId('admin-login-dialog').close());
+  byId('admin-login-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    text('admin-login-error', '');
+    const email = byId('admin-email').value.trim();
+    const password = byId('admin-password').value;
+    try {
+      const res = await fetch('/v1/nav/admin-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        return text('admin-login-error', 'Invalid credentials. Please bring valid Superadmin credentials.');
+      }
+      state.key = payload.data.token;
+      state.clientRole = 'admin';
+      state.mode = 'control';
+      byId('admin-password').value = '';
+      byId('admin-login-dialog').close();
+      openPanel('map');
+      await Promise.all([loadFleet({ force: true }), loadReports(), loadTraffic()]);
+      map.refreshTrafficTiles();
+      render();
+      toast('Welcome, Superadmin.', { type: 'success' });
+    } catch (error) {
+      text('admin-login-error', error.message || 'Cannot reach server.');
+    }
   });
-  byId('btn-report').addEventListener('click', () => {
-    byId('report-dialog').returnValue = '';
-    byId('report-dialog').showModal();
+  byId('btn-open-admin-login')?.addEventListener('click', () => openAdminLogin());
+  byId('btn-go-admin')?.addEventListener('click', () => setMode('control'));
+  byId('btn-admin-logout')?.addEventListener('click', exitSuperadmin);
+  byId('btn-admin-signout')?.addEventListener('click', exitSuperadmin);
+  byId('btn-admin-driver')?.addEventListener('click', () => setMode('driver'));
+  byId('btn-admin-theme')?.addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
+  byId('btn-admin-refresh')?.addEventListener('click', () => loadFleet({ force: true }));
+  byId('admin-search-input')?.addEventListener('input', (e) => {
+    state.adminQuery = e.target.value;
+    renderSuperadminShell();
   });
-  byId('report-dialog').addEventListener('close', (event) => {
-    if (event.target.returnValue) report(event.target.returnValue);
+  for (const chip of document.querySelectorAll('[data-admin-status]')) {
+    chip.addEventListener('click', () => {
+      state.adminStatusFilter = chip.dataset.adminStatus;
+      for (const c of document.querySelectorAll('[data-admin-status]')) {
+        c.classList.toggle('is-active', c === chip);
+      }
+      renderSuperadminShell();
+    });
+  }
+  byId('btn-hud-voice')?.addEventListener('click', toggleVoiceMuteQuick);
+  byId('btn-hud-report')?.addEventListener('click', () => report('road_blocked', ''));
+  byId('btn-hud-end')?.addEventListener('click', endTrip);
+
+  // Voice controls
+  byId('btn-voice').addEventListener('click', toggleVoiceMuteQuick);
+  byId('btn-voice-enable').addEventListener('click', () => {
+    const next = !voice.snapshot().enabled;
+    voice.setEnabled(next);
+    save('voiceEnabled', next);
+    renderVoiceControls();
   });
+  byId('btn-voice-mute').addEventListener('click', () => {
+    const next = !voice.snapshot().muted;
+    voice.setMuted(next);
+    save('voiceMuted', next);
+    renderVoiceControls();
+  });
+  byId('btn-voice-test').addEventListener('click', () => {
+    const res = voice.testSpeak();
+    toast(res.reason, { type: res.ok ? 'info' : 'warning' });
+  });
+  byId('voice-lang').addEventListener('change', (e) => {
+    voice.setLang(e.target.value);
+    save('voiceLang', e.target.value);
+  });
+
+  // Topbar, A11y
+  byId('btn-a11y').addEventListener('click', toggleA11y);
+  byId('btn-share').addEventListener('click', shareActiveTrip);
+
+  // Driver actions
+  byId('btn-emergency-nav').addEventListener('click', emergencyNav);
+  byId('btn-open-search-from-nav').addEventListener('click', () => openPanel('search'));
+  byId('btn-gps-quick').addEventListener('click', toggleGps);
+  byId('btn-gps').addEventListener('click', toggleGps);
+  byId('btn-end').addEventListener('click', endTrip);
+  byId('offer-accept').addEventListener('click', acceptOffer);
+  byId('offer-keep').addEventListener('click', keepCurrent);
+
+  // Incident reporting
+  for (const btn of document.querySelectorAll('.mr-quick-btn')) {
+    btn.addEventListener('click', () => report(btn.dataset.reportType, ''));
+  }
+  byId('report-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const type = byId('report-type').value;
+    const description = byId('report-description').value.trim();
+    byId('report-description').value = '';
+    if (type) report(type, description);
+  });
+
+  // Driver hospital search
   let typing;
   byId('search').addEventListener('input', () => {
     clearTimeout(typing);
     typing = setTimeout(loadHospitals, 300);
   });
-  document.addEventListener('visibilitychange', keepScreenOn);
-  byId('btn-gps').addEventListener('click', toggleGps);
-  byId('btn-end').addEventListener('click', endTrip);
-  byId('offer-accept').addEventListener('click', acceptOffer);
-  byId('offer-keep').addEventListener('click', keepCurrent);
+
+  // RBAC Auth & Dev Role Selector
+  byId('auth-login-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const email = byId('auth-email').value.trim();
+    const password = byId('auth-password').value;
+    if (email && password) await loginWithCredentials(email, password);
+  });
+  byId('btn-dev-login')?.addEventListener('click', async () => {
+    const userId = byId('dev-account-select')?.value;
+    if (userId) await loginWithDevAccount(userId);
+  });
+  byId('btn-sign-out')?.addEventListener('click', signOut);
+
+  // Fleet map filters (top bar & search panel)
+  for (const chip of document.querySelectorAll('[data-fleet-filter]')) {
+    chip.addEventListener('click', () => applyFleetFilter(chip.dataset.fleetFilter));
+  }
+  byId('control-fuel-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!state.selectedAmbulanceId) return;
+    const rate = Number(byId('control-fuel-rate')?.value);
+    if (!Number.isFinite(rate) || rate <= 0) return;
+    try {
+      await fleetApi('PATCH', `/ambulances/${state.selectedAmbulanceId}`, {
+        fuelConsumptionLPer100Km: rate
+      });
+      toast(`Updated vehicle fuel consumption to ${rate} L/100km.`, { type: 'success' });
+      await loadFleet({ force: true });
+    } catch (error) {
+      toast(error.message, { type: 'error' });
+    }
+  });
+
+  // Control Room search & filters
+  byId('control-search-input').addEventListener('input', (e) => {
+    state.controlQuery = e.target.value;
+    renderControlSearch();
+  });
+  for (const chip of document.querySelectorAll('[data-status-filter]')) {
+    chip.addEventListener('click', () => {
+      applyFleetFilter(chip.dataset.statusFilter);
+    });
+  }
+  for (const chip of document.querySelectorAll('[data-severity-filter]')) {
+    chip.addEventListener('click', () => {
+      state.controlSeverityFilter = chip.dataset.severityFilter;
+      for (const c of document.querySelectorAll('[data-severity-filter]')) {
+        c.classList.toggle('is-active', c === chip);
+      }
+      renderControlSearch();
+    });
+  }
+  byId('btn-control-refresh').addEventListener('click', () => loadFleet({ force: true }));
+  byId('btn-control-focus').addEventListener('click', () => {
+    if (state.selectedAmbulanceId) selectControlAmbulance(state.selectedAmbulanceId);
+  });
+  byId('btn-control-clear').addEventListener('click', () => {
+    state.selectedAmbulanceId = null;
+    state.selectedTripId = null;
+    renderControlNavDetails();
+    renderControlFleetList();
+    renderMap();
+  });
+
+  // Map controls
   byId('btn-zoom-in').addEventListener('click', map.zoomIn);
   byId('btn-zoom-out').addEventListener('click', map.zoomOut);
-  byId('btn-follow').addEventListener('click', map.recentre);
+  byId('btn-follow').addEventListener('click', () => {
+    if (state.mode === 'control') {
+      const pts = (state.fleetOverview?.ambulances ?? [])
+        .map((a) => (a.gps?.latitude != null ? [a.gps.latitude, a.gps.longitude] : null))
+        .filter(Boolean);
+      if (pts.length) map.fitPoints(pts);
+      else map.focusPoint(HOME.latitude, HOME.longitude, 13);
+    } else {
+      map.recentre();
+    }
+  });
+
+  document.addEventListener('visibilitychange', keepScreenOn);
+
   setInterval(() => {
-    sendPosition();
+    applyTheme();
+    if (state.mode === 'driver') sendPosition();
+    if (state.mode === 'control') loadFleet({ force: false });
     if (Date.now() - state.reportsAt >= REPORTS_EVERY_MS) loadReports();
     if (Date.now() - state.roadsAt >= TRAFFIC_EVERY_MS) loadTraffic();
-    render();
+    if (state.watching || state.trip) render();
   }, 1000);
 }
 
 drawIcons();
+applyTheme();
+if (state.a11y) document.querySelector('.mr-app').classList.add('drv-a11y');
 wire();
-render();
-if (state.key) resume().then(loadHospitals);
-else askKey();
+if (state.trackToken) {
+  loadTrackedTrip();
+  setInterval(loadTrackedTrip, 5000);
+} else {
+  render();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  resume().then(() => {
+    loadHospitals();
+    loadReports();
+    loadTraffic();
+    render();
+  });
+}

@@ -8,3 +8,19 @@ export const camel = (row) =>
 
 export const one = (result) => camel(result.rows[0]) ?? null;
 export const many = (result) => result.rows.map(camel);
+
+export const lockClause = (lock) =>
+  lock === 'update' ? 'FOR UPDATE' : lock === 'share' ? 'FOR SHARE' : '';
+
+export function assignments(patch, columns, startAt = 1) {
+  const sets = [];
+  const values = [];
+  let idx = startAt;
+  for (const [key, col] of Object.entries(columns)) {
+    if (patch[key] !== undefined) {
+      sets.push(`${col} = $${idx++}`);
+      values.push(patch[key]);
+    }
+  }
+  return { sets, values };
+}

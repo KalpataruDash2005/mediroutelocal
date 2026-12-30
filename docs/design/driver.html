@@ -1,0 +1,739 @@
+<!-- Ambulance Driver — Live Map -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MediRoute — Ambulance Driver 3D Navigation</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'background': '#F6F6F3',
+        'surface': '#FFFFFF',
+        'surface-subtle': '#FAFAF8',
+        'primary-dark': '#0E1116',
+        'on-primary-dark': '#FFFFFF',
+        'secondary-dark': '#1A1E26',
+        'on-secondary-dark': '#FFFFFF',
+        'primary': '#00E5A3',
+        'on-primary': '#0E1116',
+        'secondary': '#00E5A3',
+        'on-secondary': '#0E1116',
+        'text-main': '#0E1116',
+        'text-secondary': '#4A505A',
+        'border': '#E4E4DF',
+        'border-strong': '#C8C8C2',
+        'success': '#00E5A3',
+        'on-success': '#0E1116',
+        'success-container': '#E0FFF5',
+        'on-success-container': '#0E1116',
+        'warning': '#00E5A3',
+        'on-warning': '#0E1116',
+        'warning-container': '#ECECE8',
+        'on-warning-container': '#0E1116',
+        'critical': '#0E1116',
+        'on-critical': '#00E5A3',
+        'critical-container': '#0E1116',
+        'on-critical-container': '#00E5A3',
+        'primary-container': '#E0FFF5',
+        'on-primary-container': '#0E1116',
+        'neutral-container': '#ECECE8',
+        'on-neutral-container': '#0E1116',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '14px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '20px',
+        'page-margin': '24px',
+        'section': '28px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['28px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-md-mobile': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    :root {
+      --mr-bg: #F5F7FA;
+      --mr-surface: #FFFFFF;
+      --mr-secondary-bldg: #E8EDF1;
+      --mr-road: #DDE3E8;
+      --mr-navy: #172B3A;
+      --mr-teal: #167D8D;
+      --mr-light-teal: #42A5A5;
+      --mr-critical: #D84B4B;
+      --mr-text-muted: #526372;
+      --mr-border: #E3E9EE;
+    }
+    body {
+      background-color: var(--mr-bg);
+      color: var(--mr-navy);
+      font-family: 'Inter', sans-serif;
+    }
+    .mr-navy-bg { background-color: var(--mr-navy); color: #FFFFFF; }
+    .mr-teal-bg { background-color: var(--mr-teal); color: #FFFFFF; }
+    .mr-teal-bg:hover { background-color: var(--mr-navy); }
+    .mr-teal-soft { background-color: #E6F4F6; color: #004E5A; }
+    .mr-critical-soft { background-color: #FDECEC; color: #8E121C; }
+    .mr-teal-text { color: var(--mr-teal); }
+    .mr-critical-text { color: var(--mr-critical); }
+    .mr-teal-dot { background-color: var(--mr-teal); }
+    .mr-light-teal-dot { background-color: var(--mr-light-teal); }
+    .mr-critical-dot { background-color: var(--mr-critical); }
+    .mr-arrive-btn { border: 2px solid var(--mr-teal); color: var(--mr-navy); background-color: var(--mr-surface); }
+    .mr-arrive-btn:hover { background-color: #E6F4F6; }
+    .mr-mono { font-family: 'Spline Sans Mono', monospace; }
+  </style>
+</head>
+<body class="antialiased">
+
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Minimal Top Header -->
+    <header class="h-14 bg-surface border-b border-border px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0 z-30">
+      <div class="flex items-center gap-3">
+        <!-- MediRoute Convergent Vector M Symbol -->
+        <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <path d="M10 50V18L32 38L24 46L18 40V50H10Z" fill="#172B3A"></path>
+          <path d="M54 50V18L32 38L40 46L46 40V50H54Z" fill="#167D8D"></path>
+          <path d="M32 10L42 20L32 30L22 20L32 10Z" fill="#42A5A5"></path>
+        </svg>
+        <span data-design-text-token="title-sm" class="font-headline text-title-sm text-text-main">MediRoute</span>
+        <span class="mr-navy-bg mr-mono px-2.5 py-0.5 rounded-sm text-label-sm">AMB-04</span>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+        <!-- Telemetry State Selector (Simulated MVP vs Failure States) -->
+        <label class="hidden md:flex items-center gap-2 text-label-md text-text-secondary">
+          <span>Telemetry:</span>
+          <select id="sim-state-select" onchange="navCtrl.setSystemState(this.value)" class="rounded border border-border-strong bg-surface px-2.5 py-1 text-label-md text-text-main focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+            <option value="live">Simulated GPS (Active)</option>
+            <option value="loading">Loading Route...</option>
+            <option value="gps-lost">GPS Unavailable</option>
+            <option value="route-lost">Route Unavailable</option>
+            <option value="offline">Connection Lost</option>
+          </select>
+        </label>
+
+        <div id="gps-pill" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full mr-teal-soft min-w-0">
+          <span id="gps-dot" class="w-2 h-2 rounded-full mr-teal-dot shrink-0" aria-hidden="true"></span>
+          <span id="gps-label" class="text-label-sm font-semibold truncate">Simulated GPS</span>
+        </div>
+
+        <div class="inline-flex items-center gap-2 pl-1.5 pr-2 sm:pr-2.5 py-1 rounded-full border border-border bg-surface-subtle shrink-0">
+          <span class="w-6 h-6 rounded-full mr-navy-bg text-label-sm flex items-center justify-center">MM</span>
+          <span class="hidden sm:inline text-body-sm text-text-main font-medium">M. Morales</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Full-Viewport 3D Isometric City Navigation Canvas -->
+    <main class="flex-1 relative overflow-hidden min-h-[720px]" style="background-color: #F5F7FA;">
+      <!-- Interactive 3D Isometric City Canvas -->
+      <canvas id="city-3d-canvas" class="w-full h-full min-h-[720px] block cursor-grab active:cursor-grabbing"></canvas>
+
+      <!-- State Overlay Banner (Shown for Loading, GPS Unavailable, Route Unavailable, Connection Lost) -->
+      <div id="state-overlay" class="hidden absolute top-5 left-1/2 -translate-x-1/2 z-30 bg-surface border border-border-strong rounded-md shadow-lg px-5 py-3.5 flex items-center gap-3 max-w-md">
+        <span id="state-icon" class="w-9 h-9 rounded mr-critical-soft flex items-center justify-center shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </span>
+        <div>
+          <p id="state-title" class="text-title-sm text-text-main">GPS Signal Unavailable</p>
+          <p id="state-desc" class="text-body-sm text-text-secondary">Holding last known position. Attempting to reacquire satellite lock.</p>
+        </div>
+      </div>
+
+      <!-- Floating White Driver Information Panel (Left) -->
+      <aside aria-label="Driver navigation panel" class="lg:absolute lg:top-5 lg:left-5 lg:w-[360px] bg-surface border border-border rounded-md shadow-lg p-5 flex flex-col gap-4 z-20 m-3 lg:m-0">
+        <!-- Mission & Destination Header -->
+        <div class="flex items-start justify-between gap-2 pb-3 border-b border-border">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="mr-teal-soft px-2.5 py-0.5 rounded-full text-label-sm font-semibold">Confirmed Destination</span>
+              <span class="mr-mono text-label-sm text-text-secondary">INC-0842</span>
+            </div>
+            <h1 class="font-headline text-headline-md text-text-main mt-1.5">St. Jude Trauma Center</h1>
+            <p class="text-body-sm text-text-secondary">410 Oakridge Blvd · Level I Trauma</p>
+          </div>
+        </div>
+
+        <!-- Remaining Distance & ETA -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="p-3 rounded bg-surface-subtle border border-border">
+            <span class="text-label-sm text-text-secondary block">Remaining</span>
+            <p id="nav-distance" class="font-headline text-headline-lg text-text-main mr-mono tabular-nums mt-0.5">4.2 km</p>
+          </div>
+          <div class="p-3 rounded bg-surface-subtle border border-border">
+            <span class="text-label-sm text-text-secondary block">Est. Arrival</span>
+            <p id="nav-eta" class="font-headline text-headline-lg text-text-main mr-mono tabular-nums mt-0.5">8 min</p>
+          </div>
+        </div>
+
+        <!-- Next Turn Instruction -->
+        <div class="p-3.5 rounded mr-navy-bg flex items-center gap-3">
+          <span class="w-10 h-10 rounded mr-teal-bg flex items-center justify-center shrink-0">
+            <i id="turn-icon" data-lucide="corner-up-right" class="w-5 h-5" aria-hidden="true"></i>
+          </span>
+          <div class="min-w-0">
+            <p id="nav-instruction" class="text-title-sm text-white leading-snug">Turn right onto Oakridge Blvd</p>
+            <p id="nav-sub-inst" class="text-body-sm text-white/80 mt-0.5">In 350 m · Stay in right lane</p>
+          </div>
+        </div>
+
+        <!-- Primary Driver Navigation Controls -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btn-nav-toggle" type="button" onclick="navCtrl.toggleNavigation()" class="mr-teal-bg px-3.5 py-2.5 rounded text-title-sm inline-flex items-center justify-center gap-2 transition-colors duration-state-change">
+            <i data-lucide="play" class="w-4 h-4" aria-hidden="true"></i>
+            <span id="btn-nav-label">Start Navigation</span>
+          </button>
+          <button type="button" onclick="navCtrl.recalculateRoute()" class="px-3.5 py-2.5 rounded border border-border-strong bg-surface text-text-main text-title-sm hover:bg-surface-subtle inline-flex items-center justify-center gap-2 transition-colors duration-state-change">
+            <i data-lucide="refresh-cw" class="w-4 h-4" aria-hidden="true"></i>
+            <span>Recalculate</span>
+          </button>
+        </div>
+
+        <!-- Secondary Operational Actions -->
+        <div class="grid grid-cols-2 gap-2 text-body-sm">
+          <button type="button" onclick="navCtrl.reportObstruction()" class="px-3 py-2 rounded border border-border bg-surface-subtle text-text-main hover:bg-surface inline-flex items-center justify-center gap-1.5">
+            <i data-lucide="alert-octagon" class="w-4 h-4 mr-critical-text" aria-hidden="true"></i>
+            <span>Obstruction</span>
+          </button>
+          <button type="button" onclick="navCtrl.contactOps()" class="px-3 py-2 rounded border border-border bg-surface-subtle text-text-main hover:bg-surface inline-flex items-center justify-center gap-1.5">
+            <i data-lucide="radio" class="w-4 h-4 mr-teal-text" aria-hidden="true"></i>
+            <span>Contact Ops</span>
+          </button>
+        </div>
+
+        <!-- Confirm Arrival -->
+        <button id="btn-arrive" type="button" onclick="navCtrl.confirmArrival()" class="w-full px-4 py-2.5 rounded mr-arrive-btn font-semibold text-title-sm inline-flex items-center justify-center gap-2 transition-colors duration-state-change">
+          <i data-lucide="check-circle-2" class="w-4 h-4 mr-teal-text" aria-hidden="true"></i>
+          <span id="arrive-label">Confirm Arrival at Hospital</span>
+        </button>
+
+        <!-- Action Feedback Toast -->
+        <p id="driver-feedback" class="hidden text-label-md px-3 py-2 rounded mr-teal-soft"></p>
+      </aside>
+
+      <!-- Map Legend (Bottom Left) -->
+      <div class="hidden sm:flex absolute bottom-5 left-5 lg:left-[396px] bg-surface/95 border border-border rounded-md px-4 py-2.5 shadow-sm items-center gap-4 text-label-sm z-20">
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full mr-teal-dot"></span> Route &amp; Unit AMB-04</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm mr-light-teal-dot"></span> Confirmed Hospital</span>
+        <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full mr-critical-dot"></span> Incident Origin</span>
+      </div>
+
+      <!-- 3D Camera Controls (Bottom Right) -->
+      <div class="absolute bottom-5 right-5 flex flex-col gap-2 z-20">
+        <div class="flex flex-col bg-surface border border-border rounded shadow-md overflow-hidden">
+          <button type="button" onclick="map3D.zoomIn()" aria-label="Zoom in" class="w-10 h-10 flex items-center justify-center text-text-main hover:bg-surface-subtle border-b border-border"><i data-lucide="plus" class="w-4 h-4"></i></button>
+          <button type="button" onclick="map3D.zoomOut()" aria-label="Zoom out" class="w-10 h-10 flex items-center justify-center text-text-main hover:bg-surface-subtle border-b border-border"><i data-lucide="minus" class="w-4 h-4"></i></button>
+          <button type="button" onclick="map3D.rotate(0.25)" aria-label="Rotate map" class="w-10 h-10 flex items-center justify-center text-text-main hover:bg-surface-subtle border-b border-border"><i data-lucide="rotate-cw" class="w-4 h-4"></i></button>
+          <button type="button" onclick="map3D.toggleFollow()" id="btn-follow" aria-label="Track ambulance" class="w-10 h-10 flex items-center justify-center mr-teal-soft hover:bg-surface-subtle"><i data-lucide="locate-fixed" class="w-4 h-4"></i></button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      map3D.init();
+      navCtrl.init();
+    });
+
+    /**
+     * Separate 3D Isometric City Map Renderer (Zero external tile dependencies)
+     */
+    class IsometricCityMap {
+      constructor(canvasId) {
+        this.canvas = document.getElementById(canvasId);
+        this.ctx = null;
+        this.zoom = 1.05;
+        this.angle = -0.62; // Isometric camera yaw
+        this.pitch = 0.56;  // Elevated tilt
+        this.panX = 0;
+        this.panY = 0;
+        this.followAmbulance = true;
+        this.isDragging = false;
+        this.lastMouse = { x: 0, y: 0 };
+        this.showAltRoute = false;
+        this.routeProgress = 0.22; // 0..1 along route
+        this.pulsePhase = 0;
+
+        // Route waypoints in city world coordinates (-4 to +4 grid)
+        this.route = [
+          { x: -2.2, y: 2.0 },
+          { x: -2.2, y: 0.0 },
+          { x: 0.2, y: 0.0 },
+          { x: 1.8, y: 0.0 },
+          { x: 1.8, y: -1.4 }
+        ];
+        this.altRoute = [
+          { x: -2.2, y: 2.0 },
+          { x: 0.2, y: 2.0 },
+          { x: 0.2, y: -1.4 },
+          { x: 1.8, y: -1.4 }
+        ];
+
+        // 3D City Buildings
+        this.buildings = [
+          // White & Secondary light-grey blocks
+          { x: -3.2, y: -2.8, w: 1.1, d: 1.0, h: 0.85, type: 'std' },
+          { x: -1.2, y: -2.8, w: 1.0, d: 1.1, h: 1.25, type: 'sec' },
+          { x: 0.8,  y: -2.9, w: 1.1, d: 0.9, h: 0.70, type: 'std' },
+          { x: -3.2, y: -0.9, w: 0.9, d: 1.2, h: 1.10, type: 'sec' },
+          { x: -1.1, y: -1.1, w: 0.9, d: 0.9, h: 0.65, type: 'std' },
+          { x: -1.0, y: 1.0,  w: 1.0, d: 0.9, h: 0.95, type: 'std' },
+          { x: 1.0,  y: 1.1,  w: 1.1, d: 1.0, h: 0.80, type: 'sec' },
+          { x: 2.9,  y: 0.9,  w: 1.0, d: 1.1, h: 1.15, type: 'std' },
+          { x: 2.9,  y: -1.0, w: 0.9, d: 0.9, h: 0.75, type: 'sec' },
+          // Destination Hospital (Elevated 3D Teal Building)
+          { x: 1.9,  y: -1.5, w: 1.3, d: 1.2, h: 1.55, type: 'hospital', name: 'St. Jude Trauma Center' }
+        ];
+
+        this.trees = [
+          { x: -0.4, y: -2.1 }, { x: -2.6, y: 0.5 }, { x: 0.7, y: 0.6 },
+          { x: 2.7, y: -0.2 }, { x: -1.6, y: 2.5 }, { x: 1.2, y: -2.2 }
+        ];
+      }
+
+      init() {
+        this.ctx = this.canvas.getContext('2d');
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+
+        this.canvas.addEventListener('mousedown', (e) => {
+          this.isDragging = true;
+          this.followAmbulance = false;
+          this.lastMouse = { x: e.clientX, y: e.clientY };
+        });
+        window.addEventListener('mousemove', (e) => {
+          if (!this.isDragging) return;
+          this.panX += (e.clientX - this.lastMouse.x);
+          this.panY += (e.clientY - this.lastMouse.y);
+          this.lastMouse = { x: e.clientX, y: e.clientY };
+        });
+        window.addEventListener('mouseup', () => { this.isDragging = false; });
+        this.canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          this.zoom = Math.min(1.8, Math.max(0.65, this.zoom - e.deltaY * 0.001));
+        }, { passive: false });
+
+        const loop = () => {
+          this.pulsePhase += 0.04;
+          this.render();
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      }
+
+      resize() {
+        const rect = this.canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        this.canvas.width = rect.width * dpr;
+        this.canvas.height = rect.height * dpr;
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this.width = rect.width;
+        this.height = rect.height;
+      }
+
+      project(wx, wy, wz = 0) {
+        const scale = 86 * this.zoom;
+        const cos = Math.cos(this.angle);
+        const sin = Math.sin(this.angle);
+        const rx = wx * cos - wy * sin;
+        const ry = wx * sin + wy * cos;
+        const cx = this.width * 0.56 + this.panX;
+        const cy = this.height * 0.54 + this.panY;
+        return {
+          x: cx + rx * scale,
+          y: cy + ry * scale * this.pitch - wz * scale * 0.85
+        };
+      }
+
+      getAmbulancePose() {
+        let total = 0;
+        const segs = [];
+        for (let i = 0; i < this.route.length - 1; i++) {
+          const a = this.route[i], b = this.route[i + 1];
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          segs.push({ a, b, len });
+          total += len;
+        }
+        let target = this.routeProgress * total;
+        for (const s of segs) {
+          if (target <= s.len) {
+            const t = target / s.len;
+            return {
+              x: s.a.x + (s.b.x - s.a.x) * t,
+              y: s.a.y + (s.b.y - s.a.y) * t,
+              dx: (s.b.x - s.a.x) / s.len,
+              dy: (s.b.y - s.a.y) / s.len
+            };
+          }
+          target -= s.len;
+        }
+        const last = this.route[this.route.length - 1];
+        return { x: last.x, y: last.y, dx: 0, dy: -1 };
+      }
+
+      drawBox(b) {
+        const ctx = this.ctx;
+        const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2;
+        const y0 = b.y - b.d / 2, y1 = b.y + b.d / 2;
+
+        // Soft ground shadow
+        const s1 = this.project(x0 + 0.14, y0 + 0.14, 0);
+        const s2 = this.project(x1 + 0.14, y0 + 0.14, 0);
+        const s3 = this.project(x1 + 0.14, y1 + 0.14, 0);
+        const s4 = this.project(x0 + 0.14, y1 + 0.14, 0);
+        ctx.fillStyle = 'rgba(23, 43, 58, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
+        ctx.closePath(); ctx.fill();
+
+        // 8 corners
+        const b0 = this.project(x0, y0, 0), b1 = this.project(x1, y0, 0), b2 = this.project(x1, y1, 0), b3 = this.project(x0, y1, 0);
+        const t0 = this.project(x0, y0, b.h), t1 = this.project(x1, y0, b.h), t2 = this.project(x1, y1, b.h), t3 = this.project(x0, y1, b.h);
+
+        let topCol = '#FFFFFF', leftCol = '#EFF3F7', rightCol = '#DFE6ED', strokeCol = '#CFD8E1';
+        if (b.type === 'sec') { topCol = '#F5F7FA'; leftCol = '#E8EDF1'; rightCol = '#D6DEE6'; }
+        if (b.type === 'hospital') { topCol = '#42A5A5'; leftCol = '#167D8D'; rightCol = '#116370'; strokeCol = '#172B3A'; }
+
+        const drawFace = (pts, fill) => {
+          ctx.fillStyle = fill;
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = b.type === 'hospital' ? 1.5 : 1;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        };
+
+        // Visible faces based on camera orientation
+        drawFace([b1, b2, t2, t1], rightCol);
+        drawFace([b2, b3, t3, t2], leftCol);
+        drawFace([b0, b1, t1, t0], leftCol);
+        drawFace([b3, b0, t0, t3], rightCol);
+        drawFace([t0, t1, t2, t3], topCol);
+
+        // Hospital roof emblem + floating label
+        if (b.type === 'hospital') {
+          const rc = this.project(b.x, b.y, b.h);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(rc.x - 9, rc.y - 2.5, 18, 5);
+          ctx.fillRect(rc.x - 2.5, rc.y - 9, 5, 18);
+
+          // Confirmed destination ring
+          const ringR = 26 + Math.sin(this.pulsePhase) * 4;
+          const gp = this.project(b.x, b.y, 0.02);
+          ctx.strokeStyle = 'rgba(22, 125, 141, 0.35)';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(gp.x, gp.y, ringR * 1.4, ringR * 0.8, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Floating Name Badge
+          const lp = this.project(b.x, b.y, b.h + 0.45);
+          ctx.fillStyle = '#172B3A';
+          ctx.beginPath();
+          ctx.roundRect(lp.x - 86, lp.y - 14, 172, 26, 13);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '600 12px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('St. Jude Trauma Center', lp.x, lp.y + 3);
+        }
+      }
+
+      render() {
+        const ctx = this.ctx;
+        if (!ctx) return;
+
+        // Auto-follow ambulance smoothly
+        const amb = this.getAmbulancePose();
+        if (this.followAmbulance) {
+          const targetP = this.project(amb.x, amb.y, 0);
+          const dx = (this.width * 0.58) - targetP.x;
+          const dy = (this.height * 0.54) - targetP.y;
+          this.panX += dx * 0.08;
+          this.panY += dy * 0.08;
+        }
+
+        ctx.clearRect(0, 0, this.width, this.height);
+        ctx.fillStyle = '#F5F7FA';
+        ctx.fillRect(0, 0, this.width, this.height);
+
+        // Draw City Roads (#DDE3E8)
+        const roadLines = [-2.2, 0.2, 1.8];
+        ctx.lineCap = 'round';
+        for (const r of roadLines) {
+          const a = this.project(r, -3.8, 0), b = this.project(r, 3.8, 0);
+          ctx.strokeStyle = '#DDE3E8';
+          ctx.lineWidth = 34 * this.zoom;
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+          const c = this.project(-4.2, r - 0.2, 0), d = this.project(4.2, r - 0.2, 0);
+          ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.stroke();
+        }
+
+        // Alternative Route (subtle when toggled)
+        if (this.showAltRoute) {
+          ctx.strokeStyle = '#42A5A5';
+          ctx.lineWidth = 4 * this.zoom;
+          ctx.setLineDash([8, 8]);
+          ctx.beginPath();
+          this.altRoute.forEach((pt, idx) => {
+            const p = this.project(pt.x, pt.y, 0.03);
+            if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Primary Elevated Teal Route (#167D8D)
+        ctx.strokeStyle = '#167D8D';
+        ctx.lineWidth = 7 * this.zoom;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        this.route.forEach((pt, idx) => {
+          const p = this.project(pt.x, pt.y, 0.05);
+          if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+
+        // Animated Direction Chevrons on Route
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2 * this.zoom;
+        ctx.setLineDash([6, 14]);
+        ctx.lineDashOffset = -this.pulsePhase * 12;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Depth-sort buildings by projected Y
+        const sorted = [...this.buildings].sort((a, b) => {
+          return this.project(a.x, a.y, 0).y - this.project(b.x, b.y, 0).y;
+        });
+        for (const b of sorted) this.drawBox(b);
+
+        // Subtle Trees
+        for (const t of this.trees) {
+          const tp = this.project(t.x, t.y, 0.12);
+          ctx.fillStyle = '#D5DDE5';
+          ctx.beginPath();
+          ctx.arc(tp.x, tp.y, 7 * this.zoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Emergency Incident Marker (#D84B4B)
+        const inc = this.project(this.route[0].x, this.route[0].y, 0.18);
+        ctx.fillStyle = '#D84B4B';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(inc.x, inc.y, 12 * this.zoom, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 12px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', inc.x, inc.y + 4);
+
+        // 3D Ambulance Model + Heading Indicator
+        const ap = this.project(amb.x, amb.y, 0.14);
+        const ahead = this.project(amb.x + amb.dx * 0.45, amb.y + amb.dy * 0.45, 0.08);
+        // Heading cone
+        ctx.strokeStyle = 'rgba(22, 125, 141, 0.55)';
+        ctx.lineWidth = 4 * this.zoom;
+        ctx.beginPath(); ctx.moveTo(ap.x, ap.y); ctx.lineTo(ahead.x, ahead.y); ctx.stroke();
+
+        // 3D Ambulance Box
+        this.drawBox({ x: amb.x, y: amb.y, w: 0.34, d: 0.22, h: 0.22, type: 'std' });
+        // Unit Pill
+        ctx.fillStyle = '#167D8D';
+        ctx.beginPath();
+        ctx.roundRect(ap.x - 30, ap.y - 34, 60, 20, 10);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '600 11px "Spline Sans Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('AMB-04', ap.x, ap.y - 20);
+      }
+
+      zoomIn() { this.zoom = Math.min(1.8, this.zoom + 0.15); }
+      zoomOut() { this.zoom = Math.max(0.65, this.zoom - 0.15); }
+      rotate(delta) { this.angle += delta; }
+      toggleFollow() {
+        this.followAmbulance = !this.followAmbulance;
+        document.getElementById('btn-follow').classList.toggle('mr-teal-soft', this.followAmbulance);
+      }
+    }
+
+    /**
+     * Navigation State & Driver Interaction Controller
+     */
+    class NavigationController {
+      constructor(map) {
+        this.map = map;
+        this.navigating = false;
+        this.timer = null;
+      }
+
+      init() {
+        this.updateMetrics();
+      }
+
+      toggleNavigation() {
+        this.navigating = !this.navigating;
+        const lbl = document.getElementById('btn-nav-label');
+        lbl.textContent = this.navigating ? 'Pause Navigation' : 'Resume Navigation';
+
+        if (this.navigating) {
+          this.timer = setInterval(() => {
+            if (this.map.routeProgress < 0.98) {
+              this.map.routeProgress += 0.008;
+              this.updateMetrics();
+            } else {
+              this.toggleNavigation();
+            }
+          }, 120);
+        } else {
+          clearInterval(this.timer);
+        }
+      }
+
+      updateMetrics() {
+        const rem = Math.max(0.1, (1 - this.map.routeProgress) * 5.4).toFixed(1);
+        const eta = Math.max(1, Math.ceil((1 - this.map.routeProgress) * 10));
+        document.getElementById('nav-distance').textContent = `${rem} km`;
+        document.getElementById('nav-eta').textContent = `${eta} min`;
+
+        const inst = document.getElementById('nav-instruction');
+        const sub = document.getElementById('nav-sub-inst');
+        if (this.map.routeProgress < 0.35) {
+          inst.textContent = 'Continue north on I-95 Arterial';
+          sub.textContent = 'In 350 m · Prepare to turn right';
+        } else if (this.map.routeProgress < 0.78) {
+          inst.textContent = 'Follow Oakridge Blvd East';
+          sub.textContent = 'Clear corridor · Hospital ahead on left';
+        } else {
+          inst.textContent = 'Turn left into St. Jude Trauma Bay';
+          sub.textContent = 'Arriving at Emergency Entrance';
+        }
+      }
+
+      recalculateRoute() {
+        this.map.showAltRoute = !this.map.showAltRoute;
+        this.showFeedback(this.map.showAltRoute ? 'Alternative route displayed on 3D map.' : 'Primary route active.');
+      }
+
+      reportObstruction() {
+        this.showFeedback('Road obstruction logged and sent to Operations Control.');
+      }
+
+      contactOps() {
+        this.showFeedback('Voice channel requested with Operations Control.');
+      }
+
+      confirmArrival() {
+        this.map.routeProgress = 1.0;
+        this.updateMetrics();
+        if (this.navigating) this.toggleNavigation();
+        document.getElementById('arrive-label').textContent = 'Arrival Confirmed';
+        this.showFeedback('Arrival at St. Jude Trauma Center logged.');
+      }
+
+      setSystemState(state) {
+        const overlay = document.getElementById('state-overlay');
+        const title = document.getElementById('state-title');
+        const desc = document.getElementById('state-desc');
+        const pill = document.getElementById('gps-pill');
+        const dot = document.getElementById('gps-dot');
+        const lbl = document.getElementById('gps-label');
+
+        if (state === 'live') {
+          overlay.classList.add('hidden');
+          pill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full mr-teal-soft';
+          dot.className = 'w-2 h-2 rounded-full bg-[#167D8D]';
+          lbl.textContent = 'Simulated GPS';
+          return;
+        }
+
+        overlay.classList.remove('hidden');
+        pill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full mr-critical-soft';
+        dot.className = 'w-2 h-2 rounded-full bg-[#D84B4B]';
+
+        const states = {
+          loading: ['Loading 3D Route', 'Synchronizing simulated telemetry and hospital bay status...', 'Loading'],
+          'gps-lost': ['GPS Signal Unavailable', 'Holding last known position. Attempting to reacquire lock.', 'No GPS'],
+          'route-lost': ['Route Unavailable', 'Unable to compute corridor. Contact Operations Control.', 'No Route'],
+          offline: ['Connection Lost', 'Telemetry offline. Local map remains active.', 'Offline']
+        };
+        const [t, d, p] = states[state];
+        title.textContent = t;
+        desc.textContent = d;
+        lbl.textContent = p;
+      }
+
+      showFeedback(msg) {
+        const el = document.getElementById('driver-feedback');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      }
+    }
+
+    const map3D = new IsometricCityMap('city-3d-canvas');
+    const navCtrl = new NavigationController(map3D);
+  </script>
+
+
+</body></html>

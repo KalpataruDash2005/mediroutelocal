@@ -28,6 +28,7 @@ export const report = {
     latitude,
     longitude,
     type: z.enum(['road_blocked', 'accident', 'flooded']),
+    description: z.string().trim().max(200).optional(),
     minutes: z.number().int().min(5).max(24 * 60).default(60),
   }),
 };

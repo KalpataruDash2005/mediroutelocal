@@ -1,35 +1,164 @@
 import express, { Router } from 'express';
-import { apiKey } from '../middlewares/apiKey.js';
+import { navOrJwtAuth } from '../middlewares/navOrJwtAuth.js';
 import { rateLimiter } from '../middlewares/rateLimiter.js';
 import { validateRequest } from '../middlewares/validateRequest.js';
+import * as navigationRepo from '../repositories/postgres/navigation.js';
+import * as vehiclesRepo from '../repositories/postgres/vehicles.js';
+import { hashKey, newKey } from '../services/nav/keys.js';
 import { findHospitals } from '../services/nav/hospitals.js';
 import * as tomtom from '../services/nav/tomtomClient.js';
 import * as trips from '../services/nav/tripService.js';
+import { conflict, forbidden, invalid, notFound, unauthenticated } from '../utils/errors.js';
+import { hashPassword, verifyPassword } from '../utils/password.js';
 import * as schemas from '../validators/navigation.js';
+
+const ADMIN_EMAIL = (process.env.SUPERADMIN_EMAIL || 'admin@mediroute.local').toLowerCase();
+const ADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD || 'MediRoute@2026';
 
 export function navigationRoutes(limits) {
   const router = Router();
   router.use(rateLimiter({ scope: 'nav-address', ...limits.navAddress }));
-  router.use(express.json({ limit: '10kb' }), apiKey);
+  router.get('/track/:token', async (req, res) => {
+    res.json({ data: await trips.getSharedTrip(req.params.token) });
+  });
+  router.post('/admin-login', express.json({ limit: '4kb' }), async (req, res) => {
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const password = String(req.body?.password ?? '');
+    if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
+      throw unauthenticated('Invalid superadmin email or password.');
+    }
+    const token = newKey();
+    const client = await navigationRepo.upsertAdminKey({ name: 'MediRoute Owner', keyHash: hashKey(token) });
+    res.json({ data: { token, role: 'admin', name: client.name } });
+  });
+  router.use(express.json({ limit: '10kb' }), navOrJwtAuth);
   router.use(rateLimiter({ scope: 'nav-client', ...limits.navClient, keyOf: (req) => req.navClient.id }));
 
   const handle = (method, path, schema, work, status = 200) =>
     router[method](path, validateRequest(schema), async (req, res) => {
-      res.status(status).json({ data: await work(req.navClient.id, req.validated, req.navClient) });
+      res.status(status).json({
+        data: await work(req.navClient.id, req.validated, req.navClient, req.context ?? null),
+      });
     });
 
   handle('get', '/hospitals', schemas.hospitals, (_client, { query }) => findHospitals(query));
+  router.get('/me', (req, res) => {
+    res.json({
+      data: {
+        id: req.navClient.id,
+        name: req.navClient.name,
+        role: req.navClient.role ?? 'driver',
+      },
+    });
+  });
+  router.get('/stats', async (req, res) => {
+    if (req.context?.role === 'DRIVER') {
+      throw forbidden('Drivers cannot access organization fleet statistics.');
+    }
+    res.json({ data: await trips.getStats(req.navClient.id) });
+  });
+  router.get('/trips', async (req, res) => {
+    const isAdmin = req.navClient.role === 'admin' || req.context?.role === 'SUPERADMIN';
+    if (!isAdmin) {
+      throw forbidden('Superadmin access is required to view fleet trips.');
+    }
+    res.json({ data: await trips.listTrips(null, req.context ?? null) });
+  });
+
+  // --- Driver Account, Vehicle Registration & ELD Duty Logbook ---
+  router.post('/drivers/register', async (req, res) => {
+    const name = String(req.body?.name ?? '').trim();
+    const phone = String(req.body?.phone ?? '').trim();
+    const password = String(req.body?.password ?? '');
+    if (!name || !phone || password.length < 4) {
+      throw invalid('Name, phone/ID, and password (min 4 chars) are required.');
+    }
+    const existing = await vehiclesRepo.findDriverByPhone(phone);
+    if (existing) throw conflict('A driver with this phone/ID is already registered.');
+    const driver = await vehiclesRepo.createDriver({
+      name,
+      phone,
+      passwordHash: await hashPassword(password),
+    });
+    res.status(201).json({ data: { driver, vehicles: [] } });
+  });
+
+  router.post('/drivers/login', async (req, res) => {
+    const phone = String(req.body?.phone ?? '').trim();
+    const password = String(req.body?.password ?? '');
+    const driver = await vehiclesRepo.findDriverByPhone(phone);
+    const ok = await verifyPassword(password, driver?.passwordHash);
+    if (!driver || !ok) throw unauthenticated('Invalid phone/ID or password.');
+    const vehicles = await vehiclesRepo.listVehicles(driver.id);
+    res.json({
+      data: {
+        driver: { id: driver.id, name: driver.name, phone: driver.phone },
+        vehicles,
+      },
+    });
+  });
+
+  router.get('/vehicles', async (req, res) => {
+    const driverId = typeof req.query?.driverId === 'string' && req.query.driverId.trim() ? req.query.driverId.trim() : null;
+    const isAdmin = req.navClient.role === 'admin' || req.context?.role === 'SUPERADMIN';
+    if (!driverId && !isAdmin) {
+      throw forbidden('Driver ID or Superadmin access is required.');
+    }
+    res.json({ data: await vehiclesRepo.listVehicles(driverId) });
+  });
+
+  router.post('/vehicles', async (req, res) => {
+    const callSign = String(req.body?.callSign ?? '').trim();
+    const vehicleType = String(req.body?.vehicleType ?? 'ambulance').trim();
+    const driverId = typeof req.body?.driverId === 'string' && req.body.driverId.trim() ? req.body.driverId.trim() : null;
+    if (!callSign) throw invalid('Vehicle registration / call sign is required.');
+    const vehicle = await vehiclesRepo.createVehicle({ driverId, callSign, vehicleType });
+    res.status(201).json({ data: vehicle });
+  });
+
+  router.post('/vehicles/:id/duty', async (req, res) => {
+    const existing = await vehiclesRepo.findVehicleById(req.params.id);
+    if (!existing) throw notFound('Vehicle');
+    const enabled = Boolean(req.body?.enabled);
+    const updated = await vehiclesRepo.setVehicleDuty(req.params.id, enabled);
+    res.json({ data: updated });
+  });
+
+  router.post('/vehicles/:id/location', async (req, res) => {
+    const existing = await vehiclesRepo.findVehicleById(req.params.id);
+    if (!existing) throw notFound('Vehicle');
+    if (!existing.dutyEnabled) {
+      throw conflict('Vehicle logbook is Off Duty. Enable vehicle before recording vehicle GPS.');
+    }
+    const latitude = Number(req.body?.latitude);
+    const longitude = Number(req.body?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      throw invalid('Valid latitude and longitude are required.');
+    }
+    const updated = await vehiclesRepo.recordVehicleLocation(req.params.id, {
+      latitude,
+      longitude,
+      accuracy: req.body?.accuracy != null ? Number(req.body.accuracy) : null,
+      speedKph: req.body?.speedKph != null ? Number(req.body.speedKph) : null,
+    });
+    res.json({ data: updated });
+  });
   handle('post', '/route', schemas.route, (_client, { body }) => trips.planRoute(body));
-  handle('post', '/trips', schemas.route, (client, { body }) => trips.startTrip(client, body), 201);
-  handle('get', '/trips/:id', schemas.byId, (client, { params }) => trips.getTrip(client, params.id));
-  handle('post', '/trips/:id/positions', schemas.position, (_id, { params, body }, client) =>
-    trips.addPosition(client, params.id, body),
+  handle('post', '/trips', schemas.route, (client, { body }, _nc, ctx) => trips.startTrip(client, body, ctx), 201);
+  handle('get', '/trips/:id', schemas.byId, (client, { params }, _nc, ctx) =>
+    trips.getTrip(client, params.id, ctx),
   );
-  handle('post', '/trips/:id/accept', schemas.accept, (client, { params, body }) =>
-    trips.acceptOffer(client, params.id, body.offerId),
+  handle('post', '/trips/:id/positions', schemas.position, (_id, { params, body }, client, ctx) =>
+    trips.addPosition(client, params.id, body, ctx),
   );
-  handle('post', '/trips/:id/end', schemas.byId, (_id, { params }, client) => trips.endTrip(client, params.id));
-  handle('post', '/reports', schemas.report, (client, { body }) => trips.addReport(client, body), 201);
+  handle('post', '/trips/:id/accept', schemas.accept, (client, { params, body }, _nc, ctx) =>
+    trips.acceptOffer(client, params.id, body.offerId, ctx),
+  );
+  handle('post', '/trips/:id/end', schemas.byId, (_id, { params }, client, ctx) =>
+    trips.endTrip(client, params.id, ctx),
+  );
+  handle('post', '/trips/:id/share', schemas.byId, (client, { params }) => trips.shareTrip(client, params.id));
+  handle('post', '/reports', schemas.report, (client, { body }, _nc, ctx) => trips.addReport(client, body, ctx), 201);
   handle('get', '/traffic', schemas.reportArea, (_client, { query }) => trips.listTraffic(query));
   handle('get', '/incidents', schemas.reportArea, (_client, { query }) => tomtom.incidents(query));
   router.get('/traffic/tiles/:z/:x/:y.png', async (req, res) => {

@@ -1,11 +1,20 @@
 // The device's position, and what it is good enough for.
 export const MAX_ACCURACY_M = 100; // worse fixes are shown but neither sent nor navigated by
+export const MAX_INITIAL_ACCURACY_M = 1000; // coarse indoor/Wi-Fi fixes can still start an initial route
 export const STALE_MS = 30_000;
 const MOVING_EVERY_MS = 3500; // the server measures road speed between positions at least 3 s apart
 const STANDING_EVERY_MS = 10_000;
 const STANDING_MPS = 0.5;
 
+export const validCoordinates = (fix) =>
+  Boolean(fix) &&
+  Number.isFinite(fix.latitude) &&
+  Number.isFinite(fix.longitude) &&
+  Math.abs(fix.latitude) <= 90 &&
+  Math.abs(fix.longitude) <= 180;
+
 export const usable = (fix) => Boolean(fix) && fix.accuracy <= MAX_ACCURACY_M;
+export const initialUsable = (fix) => validCoordinates(fix) && fix.accuracy <= MAX_INITIAL_ACCURACY_M;
 export const isStale = (fix, now = Date.now()) => Boolean(fix) && now - fix.at > STALE_MS;
 
 /**
@@ -31,24 +40,44 @@ export function unavailableReason() {
 
 /** Calls back with each position until the returned function is called. */
 export function watchPosition(onFix, onError) {
+  let gotHighAccuracy = false;
+  const toFix = (coords) => ({
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : MAX_INITIAL_ACCURACY_M,
+    speed: finite(coords.speed),
+    heading: finite(coords.heading),
+    at: Date.now()
+  });
+  const mapError = (error) => {
+    const denied = error.code === error.PERMISSION_DENIED;
+    const timeout = error.code === error.TIMEOUT;
+    return {
+      kind: denied ? 'denied' : timeout ? 'timeout' : 'unavailable',
+      denied,
+      message: denied
+        ? 'Location permission was refused. Enable Location in your browser site settings (HTTPS required) and press Start GPS.'
+        : timeout
+          ? 'GPS request timed out. Move near a window or outdoors and try again.'
+          : 'GPS position is unavailable right now.'
+    };
+  };
+
+  // Fast initial network/cached fix so indoor or desktop devices do not stall waiting for satellite lock.
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => {
+      if (!gotHighAccuracy) onFix(toFix(coords));
+    },
+    () => {},
+    { enableHighAccuracy: false, maximumAge: 10_000, timeout: 8_000 }
+  );
+
   const id = navigator.geolocation.watchPosition(
-    ({ coords }) =>
-      onFix({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-        speed: finite(coords.speed),
-        heading: finite(coords.heading),
-        at: Date.now()
-      }),
-    (error) =>
-      onError({
-        denied: error.code === error.PERMISSION_DENIED,
-        message:
-          error.code === error.PERMISSION_DENIED
-            ? 'Location permission was refused. Allow it for this site and press Start GPS again.'
-            : 'GPS position is not available right now.'
-      }),
+    ({ coords }) => {
+      if (coords.accuracy <= MAX_ACCURACY_M) gotHighAccuracy = true;
+      onFix(toFix(coords));
+    },
+    (error) => onError(mapError(error)),
     { enableHighAccuracy: true, maximumAge: 2000, timeout: 20_000 }
   );
   return () => navigator.geolocation.clearWatch(id);

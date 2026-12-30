@@ -1,0 +1,584 @@
+/* Driver screen: a flat Leaflet map with cards over it (layout from docs/design/driver-flat.webp). */
+.drv {
+  --navy: #0b2a44;
+  --teal: #0f8b8d;
+  --teal-dark: #0a4f5c;
+  --red: #d93a45;
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 560px;
+  overflow: hidden;
+  color: var(--navy);
+  background: #e9eef2;
+}
+.drv-map {
+  position: absolute;
+  inset: 0;
+  z-index: 0; /* keeps Leaflet's own layers under the overlay */
+}
+.drv-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.drv-arrow {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--navy);
+  box-shadow: 0 2px 8px rgba(11, 42, 68, 0.4);
+}
+.drv-arrow::after {
+  content: '';
+  display: block;
+  width: 0;
+  height: 0;
+  margin: 4px auto 0;
+  border-inline: 8px solid transparent;
+  border-bottom: 17px solid #fff;
+}
+.drv-hospital {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 3px solid #fff;
+  border-radius: 10px;
+  background: var(--red);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+}
+.drv-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.drv-overlay :is(header > *, section, footer > *, .drv-controls, .drv-toast) {
+  pointer-events: auto;
+}
+.drv svg.lucide {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+}
+.drv-red {
+  color: var(--red);
+}
+.drv-card,
+.drv-pill,
+.drv-round {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8px 24px rgba(11, 42, 68, 0.14);
+}
+.drv-card {
+  border-radius: 18px;
+}
+.drv-pill {
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  min-height: 52px;
+  padding: 0 20px;
+}
+.drv-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.drv-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 20px;
+  font-size: 22px;
+  font-weight: 700;
+}
+.drv-stat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  border-left: 1px solid #dbe3ea;
+  font-weight: 500;
+  font-size: 14px;
+}
+.drv-stat svg.lucide {
+  font-size: 18px;
+}
+.drv-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #9aa7b2;
+}
+.drv-dot.active {
+  background: #15924a;
+}
+.drv-mission {
+  display: flex;
+  gap: 8px;
+}
+.drv-select {
+  position: relative;
+  padding: 0 14px 0 4px;
+}
+.drv-select select {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 12px 30px 12px 16px;
+  font-weight: 600;
+  font-size: 15px;
+  color: inherit;
+}
+.drv-select svg.lucide {
+  position: absolute;
+  right: 16px;
+  pointer-events: none;
+}
+.drv-round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  font-size: 20px;
+  cursor: pointer;
+  list-style: none;
+}
+.drv-menu {
+  position: relative;
+}
+.drv-menu-panel {
+  position: absolute;
+  right: 0;
+  top: 60px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 220px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(11, 42, 68, 0.2);
+  font-size: 14px;
+}
+.drv-turn {
+  width: min(440px, 100%);
+  overflow: hidden;
+}
+.drv-turn-row {
+  display: flex;
+  gap: 18px;
+  align-items: stretch;
+  padding: 0 18px 0 0;
+}
+.drv-turn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100px;
+  min-height: 96px;
+  border-radius: 14px;
+  background: var(--teal-dark);
+  color: #fff;
+  font-size: 46px;
+}
+.drv-turn-row > div {
+  align-self: center;
+}
+.drv-turn-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 700;
+}
+.drv-turn-distance {
+  color: var(--teal);
+  white-space: nowrap;
+}
+.drv-turn-street {
+  font-size: 20px;
+}
+.drv-dest {
+  margin: 0 18px;
+  padding: 12px 0;
+  border-top: 1px solid #dbe3ea;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drv-dest-name,
+.drv-figures,
+.drv-figures > span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.drv-dest-name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.drv-figures {
+  font-size: 20px;
+  font-weight: 600;
+  gap: 0;
+}
+.drv-figures > span + span {
+  margin-left: 18px;
+  padding-left: 18px;
+  border-left: 1px solid #dbe3ea;
+}
+.drv-note {
+  font-size: 12px;
+  color: #526372;
+}
+.drv-alert {
+  padding: 10px 18px;
+  background: #8e121c;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.drv-alert.hidden {
+  display: none;
+}
+.drv-sim {
+  padding: 6px 18px;
+  background: #fff4d6;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b4a00;
+}
+.drv-toast {
+  align-self: flex-start;
+  max-width: 440px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--navy);
+  color: #fff;
+  font-size: 14px;
+}
+.drv-toast.hidden {
+  display: none;
+}
+.drv-controls {
+  position: absolute;
+  right: 22px;
+  top: 37%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.drv-controls .drv-round {
+  width: 64px;
+  height: 64px;
+  font-size: 26px;
+}
+.drv-bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.drv-live {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  padding: 14px 8px;
+}
+.drv-live p {
+  display: flex;
+  flex-direction: column;
+  padding: 0 22px;
+  font-size: 14px;
+}
+.drv-live p + p {
+  border-left: 1px solid #dbe3ea;
+}
+.drv-live strong {
+  font-size: 22px;
+}
+.drv-live p.drv-live-state {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: #15924a;
+  font-weight: 600;
+}
+.drv-live p.drv-live-state.offline {
+  color: #8e121c;
+}
+.drv-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 18px;
+}
+.drv-bar {
+  display: flex;
+  padding: 12px 8px;
+  border-radius: 26px;
+}
+.drv-bar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 140px;
+  padding: 0 16px;
+  font-weight: 600;
+  font-size: 15px;
+  text-align: center;
+}
+.drv-bar button + button {
+  border-left: 1px solid #dbe3ea;
+}
+.drv-bar svg.lucide,
+.drv-bar span:first-child svg.lucide {
+  font-size: 28px;
+}
+.drv-arrive {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-width: 260px;
+  padding: 16px 30px;
+  border: 3px solid #fff;
+  border-radius: 999px;
+  background: var(--teal);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(11, 42, 68, 0.2);
+}
+.drv-arrive svg.lucide {
+  font-size: 34px;
+}
+.drv button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.drv :focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+.drv-safety {
+  align-self: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+}
+
+@media (max-width: 1200px) {
+  .drv-stat {
+    padding: 0 8px;
+  }
+  .drv-brand {
+    padding-right: 10px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .drv-bar button {
+    min-width: 92px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .drv-arrive {
+    min-width: 200px;
+    font-size: 18px;
+    padding: 12px 20px;
+  }
+}
+@media (max-width: 820px) {
+  .drv-overlay {
+    padding-left: 10px;
+    padding-right: 10px;
+    gap: 8px;
+  }
+  .drv-pill {
+    min-height: 44px;
+    padding: 0 12px;
+  }
+  .drv-label,
+  .drv-brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .drv-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .drv-brand {
+    padding-right: 10px;
+  }
+  .drv-stat {
+    padding: 0 6px;
+  }
+  .drv-select {
+    padding: 0 6px;
+  }
+  .drv-select svg.lucide {
+    right: 8px;
+  }
+  .drv-round {
+    width: 44px;
+    height: 44px;
+  }
+  .drv-select select {
+    max-width: 118px;
+    padding: 10px 22px 10px 4px;
+    font-size: 13px;
+    text-overflow: ellipsis;
+  }
+  .drv-mission {
+    min-width: 0;
+  }
+  .drv-controls {
+    right: 10px;
+    top: 39%;
+    gap: 8px;
+  }
+  .drv-controls .drv-round {
+    width: 48px;
+    height: 48px;
+    font-size: 22px;
+  }
+  .drv-turn-icon {
+    width: 68px;
+    min-height: 68px;
+    font-size: 32px;
+  }
+  .drv-turn-row {
+    gap: 12px;
+    padding-right: 12px;
+  }
+  .drv-turn-title {
+    font-size: 20px;
+  }
+  .drv-turn-street,
+  .drv-dest-name,
+  .drv-figures {
+    font-size: 15px;
+  }
+  .drv-dest {
+    margin: 0 12px;
+    padding: 8px 0;
+    gap: 4px;
+  }
+  .drv-bottom {
+    gap: 8px;
+  }
+  .drv-live {
+    padding: 8px 4px;
+  }
+  .drv-live p {
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .drv-live strong {
+    font-size: 16px;
+  }
+  .drv-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .drv-bar {
+    padding: 8px 2px;
+    border-radius: 18px;
+  }
+  .drv-bar button {
+    flex: 1;
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 11px;
+  }
+  .drv-arrive {
+    min-height: 56px;
+  }
+}
+
+/* Short windows: compact cards so the map and route stay visible. */
+@media (max-height: 760px) {
+  .drv-overlay {
+    gap: 8px;
+  }
+  .drv-turn-icon {
+    width: 64px;
+    min-height: 64px;
+    font-size: 30px;
+  }
+  .drv-turn-title {
+    font-size: 20px;
+  }
+  .drv-turn-street,
+  .drv-dest-name,
+  .drv-figures {
+    font-size: 15px;
+  }
+  .drv-dest {
+    gap: 2px;
+    padding: 6px 0;
+  }
+  #eta-source {
+    display: none; /* the map label below still says what is real and what is simulated */
+  }
+  .drv-sim {
+    padding-block: 3px;
+  }
+  .drv-bottom {
+    gap: 6px;
+  }
+  .drv-live {
+    padding: 6px 4px;
+  }
+  .drv-live strong {
+    font-size: 16px;
+  }
+  .drv-bar {
+    padding: 6px 4px;
+  }
+  .drv-bar svg.lucide,
+  .drv-bar span:first-child svg.lucide {
+    font-size: 20px;
+  }
+  .drv-arrive {
+    min-height: 44px;
+    padding-block: 6px;
+    font-size: 17px;
+  }
+  .drv-arrive svg.lucide {
+    font-size: 24px;
+  }
+  .drv-controls {
+    top: auto;
+    bottom: 190px;
+    gap: 6px;
+  }
+  .drv-controls .drv-round {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
+}

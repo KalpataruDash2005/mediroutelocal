@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { costingFor } from '../../src/services/nav/costing.js';
 import { decodePolyline, metres, nearestOnLine, viaPoints } from '../../src/services/nav/geo.js';
 import { stretchOf } from '../../src/services/nav/stretch.js';
-import { offerReason } from '../../src/services/nav/rerouteRule.js';
+import { etaSeverity, offerReason } from '../../src/services/nav/rerouteRule.js';
 import { isBlockingIncident } from '../../src/services/nav/tomtomClient.js';
 import { edgeSpeed, levelOf, median, selectEdgeSpeed } from '../../src/services/nav/trafficService.js';
 import { encodeSpeed, openTrafficTar } from '../../src/services/nav/trafficTar.js';
@@ -135,6 +135,28 @@ describe('reroute rule', () => {
   });
   it('always offers a way round a block', () => {
     assert.equal(offerReason({ currentSeconds: 400, bestSeconds: 500, blockedAhead: true }), 'blocked_ahead');
+  });
+  it('classifies ETA deterioration zones and suppresses normal-zone churn', () => {
+    assert.equal(etaSeverity(0), 'normal');
+    assert.equal(etaSeverity(120), 'normal');
+    assert.equal(etaSeverity(180), 'warning');
+    assert.equal(etaSeverity(300), 'warning');
+    assert.equal(etaSeverity(301), 'critical');
+    assert.equal(etaSeverity(600), 'emergency');
+    assert.equal(offerReason({ currentSeconds: 500, bestSeconds: 400, etaDiffSeconds: 90 }), null);
+    assert.equal(offerReason({ currentSeconds: 500, bestSeconds: 400, etaDiffSeconds: 240 }), null);
+    assert.equal(offerReason({ currentSeconds: 500, bestSeconds: 400, etaDiffSeconds: 320 }), 'faster');
+    assert.equal(offerReason({ currentSeconds: 500, bestSeconds: 400, etaDiffSeconds: 650 }), 'faster');
+    assert.equal(
+      offerReason({
+        currentSeconds: 500,
+        bestSeconds: 380,
+        etaDiffSeconds: 350,
+        currentFuelLiters: 0.6,
+        bestFuelLiters: 0.9,
+      }),
+      null,
+    );
   });
 });
 

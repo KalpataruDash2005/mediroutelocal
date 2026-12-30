@@ -1,0 +1,2 @@
+ALTER TABLE nav_clients
+  ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'driver';

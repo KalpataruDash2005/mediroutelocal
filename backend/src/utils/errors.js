@@ -15,3 +15,5 @@ export const conflict = (message) => new AppError('CONFLICT', message);
 export const invalid = (message, details) => new AppError('VALIDATION_ERROR', message, { details });
 export const unauthenticated = (message = 'Authentication is required.') =>
   new AppError('UNAUTHENTICATED', message);
+export const forbidden = (message = 'Access denied.') =>
+  new AppError('FORBIDDEN', message, { status: 403 });

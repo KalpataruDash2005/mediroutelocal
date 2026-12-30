@@ -36,19 +36,8 @@ async function call(action, body) {
   throw new AppError('ROUTING_UNAVAILABLE', 'The routing server could not answer.');
 }
 
-/**
- * Best route through `points` under current live speeds. `via` points are passed through, which is how
- * the time of a route already being driven is measured. `avoid` lists blocked places.
- */
-export async function route(points, costing, { via = [], avoid = [] } = {}) {
-  const [from, to] = points;
-  const payload = await call('route', {
-    locations: [at(from), ...via.map((p) => ({ ...at(p), type: 'through' })), at(to)],
-    ...costing,
-    date_time: { type: 0 }, // "now": the setting that makes live speeds apply
-    ...(avoid.length && { exclude_locations: avoid.slice(0, 50).map(at) }),
-  });
-  const { legs, summary } = payload.trip;
+function parseTrip(trip) {
+  const { legs, summary } = trip;
   const geometry = [];
   const steps = [];
   let offset = 0;
@@ -71,6 +60,53 @@ export async function route(points, costing, { via = [], avoid = [] } = {}) {
     geometry,
     steps,
   };
+}
+
+/**
+ * Best route through `points` under current live speeds. `via` points are passed through, which is how
+ * the time of a route already being driven is measured. `avoid` lists blocked places.
+ */
+export async function route(points, costing, { via = [], avoid = [] } = {}) {
+  const [from, to] = points;
+  const payload = await call('route', {
+    locations: [at(from), ...via.map((p) => ({ ...at(p), type: 'through' })), at(to)],
+    ...costing,
+    date_time: { type: 0 }, // "now": the setting that makes live speeds apply
+    ...(avoid.length && { exclude_locations: avoid.slice(0, 50).map(at) }),
+  });
+  return parseTrip(payload.trip);
+}
+
+/**
+ * Returns the live-speed main route plus up to `alternates` real road alternatives from Valhalla.
+ * Valhalla omits `alternates` when `date_time` is present, so we fetch alternates in parallel.
+ */
+export async function routeCandidates(points, costing, { avoid = [], alternates = 2 } = {}) {
+  const [from, to] = points;
+  const base = {
+    locations: [at(from), at(to)],
+    ...costing,
+    ...(avoid.length && { exclude_locations: avoid.slice(0, 50).map(at) }),
+  };
+  const [livePayload, altPayload] = await Promise.all([
+    call('route', { ...base, date_time: { type: 0 } }),
+    alternates > 0 ? call('route', { ...base, alternates }).catch(() => null) : Promise.resolve(null),
+  ]);
+  const list = [parseTrip(livePayload.trip)];
+  const seen = new Set([`${list[0].distanceKm}:${list[0].steps.length}`]);
+  const extraTrips = [
+    ...(altPayload?.trip ? [altPayload.trip] : []),
+    ...(altPayload?.alternates ?? []).map((a) => a?.trip).filter(Boolean),
+  ];
+  for (const t of extraTrips) {
+    const parsed = parseTrip(t);
+    const sig = `${parsed.distanceKm}:${parsed.steps.length}`;
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      list.push(parsed);
+    }
+  }
+  return list;
 }
 
 export async function reachable() {

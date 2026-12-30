@@ -10,6 +10,7 @@
     "start": "node src/server.js",
     "migrate": "node src/config/migrate.js",
     "seed": "node scripts/seed.js",
+    "seed:fleet": "node scripts/seedFleet.js",
     "test": "node --test --test-concurrency=1",
     "lint": "eslint .",
     "format": "prettier --write ."
