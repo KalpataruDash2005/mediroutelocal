@@ -170,7 +170,7 @@ const present = (trip, state = trip.state) => {
   };
 };
 
-export async function startTrip(clientId, { origin, destination, vehicle }, ctx = null) {
+export async function startTrip(clientId, { origin, destination, vehicle, vehicleId = null }, ctx = null) {
   const route = await planRoute({ origin, destination, vehicle });
   const risk = route.risk;
   delete route.traffic;
@@ -206,6 +206,7 @@ export async function startTrip(clientId, { origin, destination, vehicle }, ctx 
     tenantId: ctx?.tenantId ?? null,
     ambulanceId: ctx?.ambulanceScope ?? null,
     driverUserId: ctx?.userId ?? null,
+    vehicleId: vehicleId ?? null,
     fuelConsumptionLPer100km,
     origin,
     destination,

@@ -13,7 +13,7 @@ const ARRIVED_KM = 0.08;
 const KEEP_CURRENT_MS = 2 * 60_000;
 const REPORTS_EVERY_MS = 30_000;
 const TRAFFIC_EVERY_MS = 10_000;
-const FLEET_EVERY_MS = 5_000;
+const FLEET_EVERY_MS = 2_500;
 const HEADING_MPS = 1.5;
 const LIST_MOVED_KM = 0.5;
 const HOME = { latitude: 22.3072, longitude: 73.1812 };
@@ -37,12 +37,18 @@ const save = (name, value) => {
   else localStorage.setItem(`mediroute.${name}`, JSON.stringify(value));
 };
 
+const PORTAL = document.querySelector('[data-portal]')?.dataset.portal || 'driver';
+const AUTH_PREFIX = PORTAL === 'admin' ? 'admin.' : 'driver.';
+const isAdminUser = (u) => u?.role === 'ORGANIZATION_ADMIN' || u?.role === 'SUPER_ADMIN';
 const params = new URLSearchParams(window.location.search);
+
+const portalToken = () => saved(`${AUTH_PREFIX}token`) ?? (isAdminUser(saved('user')) === (PORTAL === 'admin') ? saved('token') : null);
+const portalUser = () => saved(`${AUTH_PREFIX}user`) ?? (isAdminUser(saved('user')) === (PORTAL === 'admin') ? saved('user') : null);
 
 const state = {
   key: saved('key') ?? '',
-  token: saved('token') ?? '',
-  user: saved('user') ?? null,
+  token: portalToken() ?? '',
+  user: portalUser() ?? null,
   gateAuthMode: 'login',
   driverAccount: saved('driverAccount') ?? null,
   driverVehicles: saved('driverVehicles') ?? [],
@@ -53,8 +59,8 @@ const state = {
   fleetVehicles: [],
   fleetSummary: null,
   saTab: 'tracking',
-  clientRole: 'driver',
-  mode: 'driver',
+  clientRole: isAdminUser(saved('user')) ? 'admin' : 'driver',
+  mode: PORTAL === 'admin' ? 'control' : 'driver',
   themePref: saved('theme') ?? 'auto',
   activePanel: 'map',
   vehicle: saved('vehicle') ?? { type: 'ambulance' },
@@ -79,6 +85,7 @@ const state = {
   reports: [],
   reportsAt: 0,
   incidents: [],
+  signals: [],
   roads: [],
   roadsAt: 0,
   heading: 0,
@@ -360,11 +367,11 @@ async function fetchMe() {
     try {
       const me = await authApi('GET', '/me');
       state.user = me;
-      save('user', me);
+      save(`${AUTH_PREFIX}user`, me);
       const isOrgAdmin =
         me?.role === 'ORGANIZATION_ADMIN' || me?.role === 'SUPER_ADMIN' || me?.role === 'tenant_admin';
       state.clientRole = isOrgAdmin ? 'admin' : 'driver';
-      state.mode = isOrgAdmin ? 'control' : 'driver';
+      state.mode = PORTAL === 'admin' ? 'control' : 'driver';
       if (isOrgAdmin) {
         if (state.themePref === 'auto') applyTheme('dark');
         connectFleetStream();
@@ -400,8 +407,8 @@ async function fetchMe() {
 async function applyAuthSession(session) {
   state.token = session.accessToken;
   state.user = session.user;
-  save('token', state.token);
-  save('user', state.user);
+  save(`${AUTH_PREFIX}token`, state.token);
+  save(`${AUTH_PREFIX}user`, state.user);
   disconnectFleetStream();
   state.fleetOverview = null;
   state.fleetTrips = [];
@@ -430,8 +437,8 @@ function clearAuthSession() {
   state.selectedTripId = null;
   state.clientRole = 'driver';
   state.mode = 'driver';
-  save('token', null);
-  save('user', null);
+  save(`${AUTH_PREFIX}token`, null);
+  save(`${AUTH_PREFIX}user`, null);
   renderAuthPanel();
 }
 
@@ -661,6 +668,70 @@ function exitSuperadmin() {
   toast('Signed out of Superadmin.', { type: 'info' });
 }
 
+function formatHoursElapsed(startedAt) {
+  if (!startedAt) return '0.00 hrs (00:00:00)';
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
+  const hrs = (sec / 3600).toFixed(2);
+  const hh = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const ss = String(sec % 60).padStart(2, '0');
+  return `${hrs} hrs (${hh}:${mm}:${ss})`;
+}
+
+async function ensureDriverSession() {
+  if (state.driverAccount) return true;
+  if (!state.user) return false;
+  try {
+    const data = await api('POST', '/drivers/session', {
+      name: state.user.fullName || state.user.name || state.user.email || 'Driver',
+      phone: state.user.phone || state.user.email,
+      email: state.user.email || null
+    });
+    state.driverAccount = data.driver;
+    state.driverVehicles = data.vehicles ?? [];
+    state.activeVehicle = state.driverVehicles[0] ?? null;
+    state.vehicleDutyEnabled = Boolean(state.activeVehicle?.dutyEnabled);
+    if (state.activeVehicle) state.vehicle = { type: state.activeVehicle.vehicleType || 'ambulance' };
+    save('driverAccount', state.driverAccount);
+    save('driverVehicles', state.driverVehicles);
+    save('activeVehicle', state.activeVehicle);
+    save('vehicleDutyEnabled', state.vehicleDutyEnabled);
+    save('vehicle', state.vehicle);
+    if (state.vehicleDutyEnabled && !state.watching && navigator.geolocation) toggleGps();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function renderLogbookTelemetry() {
+  const dl = byId('logbook-dl');
+  const toggleBtn = byId('btn-logbook-toggle');
+  const v = state.activeVehicle;
+  const drv = state.driverAccount;
+  if (toggleBtn) {
+    toggleBtn.disabled = !v;
+    toggleBtn.textContent = state.vehicleDutyEnabled ? 'Disable Logbook' : 'Enable Logbook';
+    toggleBtn.classList.toggle('is-enabled', state.vehicleDutyEnabled);
+  }
+  if (!dl || !drv) return;
+  const gpsText = state.fix
+    ? `${state.fix.latitude.toFixed(5)}, ${state.fix.longitude.toFixed(5)} (±${Math.round(state.fix.accuracy)} m)`
+    : state.watching
+      ? 'Acquiring GPS…'
+      : 'GPS Off';
+  const totalHrs = v?.totalRunningSeconds ? (v.totalRunningSeconds / 3600).toFixed(2) : '0.00';
+  const rows = [
+    ['Duty Status', state.vehicleDutyEnabled ? 'ON DUTY (Logbook Active)' : 'OFF DUTY'],
+    ['Shift Hours', state.vehicleDutyEnabled ? formatHoursElapsed(v?.dutyStartedAt) : '0.00 hrs (Off Duty)'],
+    ['Total Logged', `${totalHrs} hrs · ${v?.completedTrips ?? 0} trips · ${(Number(v?.totalDistanceKm) || 0).toFixed(1)} km`],
+    ['Active Vehicle', v ? `${v.vehicleCode} · ${v.callSign}` : 'No vehicle registered yet'],
+    ['GPS Location', gpsText],
+    ['Phone / Email', `${drv.phone || '—'}${drv.email ? ` · ${drv.email}` : ''}`]
+  ];
+  dl.replaceChildren(...rows.flatMap(([k, val]) => [h('dt', null, k), h('dd', null, val)]));
+}
+
 function renderDriverModal() {
   const loggedIn = Boolean(state.driverAccount);
   show('driver-auth-section', !loggedIn);
@@ -676,6 +747,7 @@ function renderDriverModal() {
     return;
   }
   text('driver-signed-banner', `Driver: ${state.driverAccount.name} (${state.driverAccount.phone})`);
+  renderLogbookTelemetry();
   const listEl = byId('driver-vehicle-list');
   if (listEl) {
     if (!state.driverVehicles.length) {
@@ -714,17 +786,35 @@ function renderDriverModal() {
   }
 }
 
-function openDriverModal() {
+let logbookTimer = null;
+async function openDriverModal() {
   show('driver-auth-error', false);
   show('vehicle-reg-error', false);
+  await ensureDriverSession();
   renderDriverModal();
-  if (!byId('driver-modal').open) byId('driver-modal').showModal();
+  const dlg = byId('driver-modal');
+  if (!dlg.open) dlg.showModal();
+  if (!logbookTimer) {
+    logbookTimer = setInterval(() => {
+      if (byId('driver-modal')?.open && state.driverAccount) renderLogbookTelemetry();
+      else {
+        clearInterval(logbookTimer);
+        logbookTimer = null;
+      }
+    }, 1000);
+  }
 }
 
 async function toggleVehicleEnable() {
+  await ensureDriverSession();
   if (!state.driverAccount || !state.activeVehicle) {
-    openDriverModal();
-    toast('Login and register/select a vehicle to get a Vehicle ID first.', { type: 'info' });
+    await openDriverModal();
+    toast(
+      state.driverAccount
+        ? 'Register or select a vehicle in your Logbook to get a Vehicle ID.'
+        : 'Login once to start your Driver & Vehicle Logbook.',
+      { type: 'info' }
+    );
     return;
   }
   const nextEnabled = !state.vehicleDutyEnabled;
@@ -737,6 +827,41 @@ async function toggleVehicleEnable() {
     save('driverVehicles', state.driverVehicles);
     save('vehicleDutyEnabled', state.vehicleDutyEnabled);
     if (state.vehicleDutyEnabled && !state.watching) toggleGps();
+    const postVehLoc = (locFix) => {
+      if (!locFix || !Number.isFinite(locFix.latitude) || !Number.isFinite(locFix.longitude)) return;
+      state.vehicleSentAt = Date.now();
+      api('POST', `/vehicles/${updated.id}/location`, {
+        latitude: locFix.latitude,
+        longitude: locFix.longitude,
+        accuracy: locFix.accuracy ?? 50,
+        ...(locFix.speed !== null && locFix.speed >= 0 && { speedKph: Math.min(300, locFix.speed * 3.6) })
+      }).catch(() => {});
+    };
+    if (state.vehicleDutyEnabled) {
+      if (state.fix) {
+        postVehLoc(state.fix);
+      } else if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const fresh = {
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+              speed: pos.coords.speed,
+              heading: pos.coords.heading,
+              at: pos.timestamp || Date.now()
+            };
+            state.fix = fresh;
+            state.gpsState = 'acquired';
+            postVehLoc(fresh);
+            render();
+          },
+          () => {},
+          { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 }
+        );
+      }
+    }
+    renderDriverModal();
     renderProfile();
     render();
     toast(
@@ -830,7 +955,8 @@ function startTrip() {
       const trip = await api('POST', '/trips', {
         origin: { latitude: fix.latitude, longitude: fix.longitude },
         destination: { latitude: hospital.latitude, longitude: hospital.longitude },
-        vehicle
+        vehicle,
+        vehicleId: state.activeVehicle?.id ?? null
       });
       if (epoch !== tripEpoch) return;
       state.online = true;
@@ -1127,6 +1253,16 @@ async function loadTraffic() {
     if (error.status !== 401) state.online = error.status !== 0;
   } finally {
     loadingTraffic = false;
+  }
+}
+
+async function loadSignals() {
+  try {
+    const data = await api('GET', `/signals?${new URLSearchParams(map.bounds())}`);
+    state.signals = data?.signals ?? [];
+    renderMap();
+  } catch {
+    // Non-critical: keep existing signals
   }
 }
 
@@ -1518,8 +1654,10 @@ function onFix(fix) {
   if (
     state.activeVehicle &&
     state.vehicleDutyEnabled &&
-    usable(fix) &&
-    Date.now() - state.vehicleSentAt >= 3500
+    Number.isFinite(fix?.latitude) &&
+    Number.isFinite(fix?.longitude) &&
+    (!Number.isFinite(fix?.accuracy) || fix.accuracy <= 5000) &&
+    Date.now() - state.vehicleSentAt >= 3000
   ) {
     state.vehicleSentAt = Date.now();
     api('POST', `/vehicles/${state.activeVehicle.id}/location`, {
@@ -2227,27 +2365,42 @@ function renderMap() {
   if (state.mode === 'control') {
     const selectedVeh = state.fleetVehicles.find((v) => v.id === state.selectedTripId || v.id === state.selectedAmbulanceId) ?? null;
     const ambulances = state.fleetVehicles
-      .filter((v) => v.dutyEnabled && v.lastLatitude != null && v.lastLongitude != null)
-      .map((v) => ({
-        id: v.id,
-        tripId: v.id,
-        initials: initialsOf(v.driverName || v.callSign),
-        shortId: v.callSign || v.vehicleCode,
-        displayName: `${v.callSign} (${v.vehicleCode})`,
-        status: 'active',
-        gpsFreshness: 'live',
-        lat: v.lastLatitude,
-        lng: v.lastLongitude,
-        etaLabel: v.lastSpeedKph != null ? `${Math.round(v.lastSpeedKph)} km/h` : 'Running'
-      }));
+      .filter((v) => v.dutyEnabled)
+      .map((v) => {
+        const lat = v.lastLatitude ?? v.activeOrigin?.latitude ?? null;
+        const lng = v.lastLongitude ?? v.activeOrigin?.longitude ?? null;
+        if (lat == null || lng == null) return null;
+        return {
+          id: v.id,
+          tripId: v.id,
+          initials: initialsOf(v.driverName || v.callSign),
+          shortId: v.vehicleCode || v.callSign,
+          displayName: `${v.callSign} (${v.vehicleCode})`,
+          status: 'active',
+          gpsFreshness: 'live',
+          lat,
+          lng,
+          etaLabel: v.activeEtaSeconds
+            ? `ETA ${duration(v.activeEtaSeconds)}`
+            : v.lastSpeedKph != null
+              ? `${Math.round(v.lastSpeedKph)} km/h`
+              : 'On Tracking (Live)'
+        };
+      })
+      .filter(Boolean);
+
+    const activePath = selectedVeh?.activeRouteGeometry ? measure(selectedVeh.activeRouteGeometry) : null;
+    const activeDest = selectedVeh?.activeDestination ? { ...selectedVeh.activeDestination, name: 'Destination (B)' } : null;
 
     map.show({
-      key: selectedVeh ? `ctrl:veh:${selectedVeh.id}:${selectedVeh.lastLatitude ?? 0}` : `ctrl:fleet:${ambulances.length}`,
-      path: null,
+      key: selectedVeh
+        ? `ctrl:veh:${selectedVeh.id}:${selectedVeh.lastLatitude ?? 0}:${selectedVeh.activeTripId ?? ''}`
+        : `ctrl:fleet:${ambulances.length}`,
+      path: activePath,
       position: null,
       accuracy: null,
       driving: false,
-      hospital: null,
+      hospital: activeDest,
       offer: null,
       reports: [],
       incidents: [],
@@ -2277,6 +2430,7 @@ function renderMap() {
     offer: visibleOffer()?.route.geometry,
     reports: state.reports,
     incidents: state.incidents,
+    signals: state.signals,
     roads: state.roads,
     ambulances: [],
     selectedAmbulanceId: ''
@@ -2287,9 +2441,14 @@ let lastAdminFleetKey = '';
 function renderSuperadminShell() {
   const vehicles = state.fleetVehicles ?? [];
   const onDutyCount = vehicles.filter((v) => v.dutyEnabled).length;
+  const liveOnMapCount = vehicles.filter((v) => v.dutyEnabled && v.lastLatitude != null && v.lastLongitude != null).length;
+  const activeTripsCount = vehicles.filter((v) => Boolean(v.activeTripId)).length;
   const summary = state.fleetSummary;
   const regDrivers = summary?.registeredDriversCount ?? new Set(vehicles.map((v) => v.driverId).filter(Boolean)).size;
-  text('admin-fleet-pill', `Drivers: ${regDrivers} · Live: ${onDutyCount} · Vehicles: ${vehicles.length}`);
+  text(
+    'admin-fleet-pill',
+    `Online: ${onDutyCount} · On Map: ${liveOnMapCount} · Registered: ${vehicles.length} · Trips: ${activeTripsCount}`
+  );
 
   const tab = state.saTab || 'tracking';
   for (const btn of document.querySelectorAll('[data-sa-tab]')) {
@@ -2305,11 +2464,6 @@ function renderSuperadminShell() {
   show('sa-chat-view', tab === 'chat');
   show('sa-help-view', tab === 'help');
   show('sa-settings-view', tab === 'settings');
-
-  if (!state.selectedTripId && vehicles.length) {
-    state.selectedTripId = vehicles[0].id;
-    state.selectedAmbulanceId = vehicles[0].id;
-  }
 
   const q = state.adminQuery.trim().toLowerCase();
   const filtered = vehicles.filter((v) => {
@@ -2360,7 +2514,13 @@ function renderSuperadminShell() {
                     { class: 'mr-sa-card-info' },
                     h('strong', null, v.driverName || 'Unassigned Driver'),
                     h('span', null, `${v.driverPhone || 'No phone'}${v.driverEmail ? ` · ${v.driverEmail}` : ''}`),
-                    h('span', null, `Trips: ${v.completedTrips ?? 0} · ${dist.toFixed(1)} km · Eff: ${eff}`)
+                    h(
+                      'span',
+                      null,
+                      v.activeTripId
+                        ? `Active A→B: ${v.activeDistanceKm ?? '—'} km · ETA ${v.activeEtaSeconds ? duration(v.activeEtaSeconds) : '—'}`
+                        : `Trips: ${v.completedTrips ?? 0} · ${dist.toFixed(1)} km · Eff: ${eff}`
+                    )
                   )
                 ),
                 h(
@@ -2389,8 +2549,12 @@ function renderSuperadminShell() {
     const eff = fuel > 0 ? `${(dist / fuel).toFixed(1)} km/L` : '—';
     const gpsText =
       sel.lastLatitude != null && sel.lastLongitude != null
-        ? `${sel.lastLatitude.toFixed(5)}, ${sel.lastLongitude.toFixed(5)}${sel.lastSpeedKph != null ? ` · ${Math.round(sel.lastSpeedKph)} km/h` : ''}`
-        : 'GPS awaiting vehicle Enable';
+        ? `${sel.lastLatitude.toFixed(5)}, ${sel.lastLongitude.toFixed(5)}${sel.lastSpeedKph != null ? ` · ${Math.round(sel.lastSpeedKph)} km/h` : ''}${sel.lastLocationAt ? ` · ${formatTime(sel.lastLocationAt)}` : ''}`
+        : 'No GPS recorded yet';
+    const routeSummary = sel.activeTripId
+      ? `${formatPoint(sel.activeOrigin)} → ${formatPoint(sel.activeDestination)} (${sel.activeDistanceKm ?? '—'} km · ETA ${sel.activeEtaSeconds ? duration(sel.activeEtaSeconds) : '—'} · Reroutes: ${sel.activeReroutes ?? 0})`
+      : null;
+    const latestLog = sel.activeLogs?.length ? sel.activeLogs[sel.activeLogs.length - 1] : null;
     byId('admin-float-body')?.replaceChildren(
       h(
         'div',
@@ -2424,9 +2588,29 @@ function renderSuperadminShell() {
       h(
         'div',
         { class: 'mr-sa-float-meta' },
-        h('span', null, 'Current GPS Location'),
+        h('span', null, sel.dutyEnabled ? 'Current Live GPS' : 'Last Known GPS (Off Duty)'),
         h('span', { class: 'mr-sa-float-loc' }, gpsText)
       ),
+      ...(routeSummary
+        ? [
+            h(
+              'div',
+              { class: 'mr-sa-float-meta' },
+              h('span', null, 'Active Trip Route (A → B)'),
+              h('strong', null, routeSummary)
+            )
+          ]
+        : []),
+      ...(latestLog
+        ? [
+            h(
+              'div',
+              { class: 'mr-sa-float-meta' },
+              h('span', null, 'Latest Movement Log'),
+              h('span', null, `${latestLog.event}${latestLog.detail ? `: ${latestLog.detail}` : ''} (${formatTime(latestLog.at)})`)
+            )
+          ]
+        : []),
       h(
         'div',
         { class: 'mr-sa-float-row' },
@@ -2640,19 +2824,21 @@ function wire() {
   }
 
   // Mode & Theme switching
-  byId('btn-mode-toggle').addEventListener('click', () =>
+  const on = (id, ev, fn) => byId(id)?.addEventListener(ev, fn);
+  on('btn-mode-toggle', 'click', () =>
     setMode(state.mode === 'driver' ? 'control' : 'driver')
   );
   for (const btn of document.querySelectorAll('[data-set-mode]')) {
     btn.addEventListener('click', () => setMode(btn.dataset.setMode));
   }
-  byId('btn-theme').addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
+  on('btn-theme', 'click', () => setThemePref(nextThemePref(state.themePref)));
   for (const btn of document.querySelectorAll('[data-set-theme]')) {
     btn.addEventListener('click', () => setThemePref(btn.dataset.setTheme));
   }
 
   // Driver Login, Vehicle Registration & ELD Logbook Enable
   byId('btn-vehicle-enable')?.addEventListener('click', toggleVehicleEnable);
+  byId('btn-logbook-toggle')?.addEventListener('click', toggleVehicleEnable);
   byId('btn-open-driver-modal')?.addEventListener('click', openDriverModal);
   byId('btn-driver-logout')?.addEventListener('click', signOutDriver);
   byId('driver-modal-close')?.addEventListener('click', () => byId('driver-modal').close());
@@ -2738,6 +2924,12 @@ function wire() {
   byId('btn-sa-to-driver')?.addEventListener('click', () => setMode('driver'));
   byId('btn-admin-theme')?.addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
   byId('btn-sa-theme-toggle')?.addEventListener('click', () => setThemePref(nextThemePref(state.themePref)));
+  byId('btn-sa-close-float')?.addEventListener('click', () => {
+    state.selectedTripId = null;
+    state.selectedAmbulanceId = null;
+    renderSuperadminShell();
+    renderMap();
+  });
   for (const btn of document.querySelectorAll('[data-sa-tab]')) {
     btn.addEventListener('click', () => {
       state.saTab = btn.dataset.saTab;
@@ -2827,46 +3019,46 @@ function wire() {
   byId('btn-hud-end')?.addEventListener('click', endTrip);
 
   // Voice controls
-  byId('btn-voice').addEventListener('click', toggleVoiceMuteQuick);
-  byId('btn-voice-enable').addEventListener('click', () => {
+  on('btn-voice', 'click', toggleVoiceMuteQuick);
+  on('btn-voice-enable', 'click', () => {
     const next = !voice.snapshot().enabled;
     voice.setEnabled(next);
     save('voiceEnabled', next);
     renderVoiceControls();
   });
-  byId('btn-voice-mute').addEventListener('click', () => {
+  on('btn-voice-mute', 'click', () => {
     const next = !voice.snapshot().muted;
     voice.setMuted(next);
     save('voiceMuted', next);
     renderVoiceControls();
   });
-  byId('btn-voice-test').addEventListener('click', () => {
+  on('btn-voice-test', 'click', () => {
     const res = voice.testSpeak();
     toast(res.reason, { type: res.ok ? 'info' : 'warning' });
   });
-  byId('voice-lang').addEventListener('change', (e) => {
+  on('voice-lang', 'change', (e) => {
     voice.setLang(e.target.value);
     save('voiceLang', e.target.value);
   });
 
   // Topbar, A11y
-  byId('btn-a11y').addEventListener('click', toggleA11y);
-  byId('btn-share').addEventListener('click', shareActiveTrip);
+  on('btn-a11y', 'click', toggleA11y);
+  on('btn-share', 'click', shareActiveTrip);
 
   // Driver actions
-  byId('btn-emergency-nav').addEventListener('click', emergencyNav);
-  byId('btn-open-search-from-nav').addEventListener('click', () => openPanel('search'));
-  byId('btn-gps-quick').addEventListener('click', toggleGps);
-  byId('btn-gps').addEventListener('click', toggleGps);
-  byId('btn-end').addEventListener('click', endTrip);
-  byId('offer-accept').addEventListener('click', acceptOffer);
-  byId('offer-keep').addEventListener('click', keepCurrent);
+  on('btn-emergency-nav', 'click', emergencyNav);
+  on('btn-open-search-from-nav', 'click', () => openPanel('search'));
+  on('btn-gps-quick', 'click', toggleGps);
+  on('btn-gps', 'click', toggleGps);
+  on('btn-end', 'click', endTrip);
+  on('offer-accept', 'click', acceptOffer);
+  on('offer-keep', 'click', keepCurrent);
 
   // Incident reporting
   for (const btn of document.querySelectorAll('.mr-quick-btn')) {
     btn.addEventListener('click', () => report(btn.dataset.reportType, ''));
   }
-  byId('report-form').addEventListener('submit', (event) => {
+  on('report-form', 'submit', (event) => {
     event.preventDefault();
     const type = byId('report-type').value;
     const description = byId('report-description').value.trim();
@@ -2876,7 +3068,7 @@ function wire() {
 
   // Driver hospital search
   let typing;
-  byId('search').addEventListener('input', () => {
+  on('search', 'input', () => {
     clearTimeout(typing);
     typing = setTimeout(loadHospitals, 300);
   });
@@ -2915,7 +3107,7 @@ function wire() {
   });
 
   // Control Room search & filters
-  byId('control-search-input').addEventListener('input', (e) => {
+  on('control-search-input', 'input', (e) => {
     state.controlQuery = e.target.value;
     renderControlSearch();
   });
@@ -2933,11 +3125,11 @@ function wire() {
       renderControlSearch();
     });
   }
-  byId('btn-control-refresh').addEventListener('click', () => loadFleet({ force: true }));
-  byId('btn-control-focus').addEventListener('click', () => {
+  on('btn-control-refresh', 'click', () => loadFleet({ force: true }));
+  on('btn-control-focus', 'click', () => {
     if (state.selectedAmbulanceId) selectControlAmbulance(state.selectedAmbulanceId);
   });
-  byId('btn-control-clear').addEventListener('click', () => {
+  on('btn-control-clear', 'click', () => {
     state.selectedAmbulanceId = null;
     state.selectedTripId = null;
     renderControlNavDetails();
@@ -2946,9 +3138,9 @@ function wire() {
   });
 
   // Map controls
-  byId('btn-zoom-in').addEventListener('click', map.zoomIn);
-  byId('btn-zoom-out').addEventListener('click', map.zoomOut);
-  byId('btn-follow').addEventListener('click', () => {
+  on('btn-zoom-in', 'click', map.zoomIn);
+  on('btn-zoom-out', 'click', map.zoomOut);
+  on('btn-follow', 'click', () => {
     if (state.mode === 'control') {
       const pts = (state.fleetOverview?.ambulances ?? [])
         .map((a) => (a.gps?.latitude != null ? [a.gps.latitude, a.gps.longitude] : null))
@@ -2982,6 +3174,10 @@ if (state.trackToken) {
   setInterval(loadTrackedTrip, 5000);
 } else if (!hasAuth()) {
   window.location.replace('/');
+} else if (PORTAL === 'admin' && !isAdminUser(state.user)) {
+  window.location.replace('/');
+} else if (PORTAL === 'driver' && isAdminUser(state.user)) {
+  window.location.replace('/');
 } else {
   render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -2990,11 +3186,24 @@ if (state.trackToken) {
       window.location.replace('/');
       return;
     }
+    if (PORTAL === 'admin' && !isAdminUser(state.user)) {
+      window.location.replace('/');
+      return;
+    }
+    if (PORTAL === 'driver' && isAdminUser(state.user)) {
+      window.location.replace('/');
+      return;
+    }
     resume().then(() => {
-      loadHospitals();
-      loadReports();
-      loadTraffic();
-      if (state.mode === 'control') loadFleet({ force: true });
+      if (PORTAL === 'admin') {
+        loadFleet({ force: true });
+      } else {
+        loadHospitals();
+        loadReports();
+        loadTraffic();
+        loadSignals();
+        ensureDriverSession().then(() => render());
+      }
       render();
       setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
     });

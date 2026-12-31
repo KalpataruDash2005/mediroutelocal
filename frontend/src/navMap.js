@@ -96,6 +96,7 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
   const offered = L.polyline([], palette().offered).addTo(map);
   const blocks = L.layerGroup().addTo(map);
   const incidents = L.layerGroup().addTo(map);
+  const signalsLayer = L.layerGroup().addTo(map);
   const fleetRoutes = L.layerGroup().addTo(map);
   const fleet = L.layerGroup().addTo(map);
   const arrow = h('span', { class: 'drv-arrow' });
@@ -131,46 +132,32 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
   }
 
   let bearing = null; // degrees the map is turned by; null: north up
-  let turn = 0; // the same, unwrapped so that 359 to 0 does not spin the map round
 
-  let shaped = ''; // the screen size the turned map was made for
-
-  /** Turns the map so `heading` points up, or back to north with `null`. */
+  /** Keep map North-up so touch pan/pinch always follows the user's finger; rotate only the vehicle arrow. */
   function face(heading) {
-    const turned = heading !== null;
-    // A turned map must cover the screen's corners: a square as wide as the diagonal.
-    const side = turned ? Math.ceil(Math.hypot(screen.clientWidth, screen.clientHeight)) : 0;
-    // Checked every time: the screen changes size when the phone is turned on its side.
-    const shape = turned ? `${side}:${screen.clientWidth}` : '';
-    if (shape !== shaped) {
-      shaped = shape;
-      Object.assign(container.style, {
-        inset: turned ? 'auto' : '',
-        width: turned ? `${side}px` : '',
-        height: turned ? `${side}px` : '',
-        left: turned ? `${(screen.clientWidth - side) / 2}px` : '',
-        top: turned ? `${(screen.clientHeight - side) / 2}px` : ''
-      });
-      container.classList.toggle('turned', turned);
+    if (container.classList.contains('turned')) {
+      Object.assign(container.style, { inset: '', width: '', height: '', left: '', top: '', transform: '' });
+      container.classList.remove('turned');
       map.invalidateSize({ animate: false });
     }
-    bearing = heading;
-    turn = turned ? turn + ((((heading - turn) % 360) + 540) % 360) - 180 : 0;
-    container.style.transform = turned ? `rotate(${-turn}deg)` : '';
-    container.style.setProperty('--turn', `${turn}deg`);
+    bearing = null;
+    const arrowTurn = heading !== null && Number.isFinite(heading) ? heading : 0;
+    arrow.style.transform = `rotate(${arrowTurn}deg)`;
+    container.style.setProperty('--turn', `${arrowTurn}deg`);
   }
 
-  /** Centres the vehicle in the part of the screen the cards leave open. */
+  /** Centres the vehicle cleanly in the visible map area (centered on mobile navigation). */
   function centreOn({ latitude, longitude }, zoom) {
+    const { clientWidth } = screen;
+    const panelEl = document.querySelector('.mr-panel.is-open');
+    if (clientWidth < 768 && !panelEl) {
+      map.setView([latitude, longitude], zoom, { animate: false });
+      return;
+    }
     const { paddingTopLeft: from, paddingBottomRight: to } = clearOfCards();
     const x = (from[0] - to[0]) / 2;
     const y = (from[1] - to[1]) / 2;
-    const angle = ((bearing ?? 0) * Math.PI) / 180;
-    // The offset is measured on the screen; the map may be turned under it.
-    const offset = L.point(
-      x * Math.cos(angle) - y * Math.sin(angle),
-      x * Math.sin(angle) + y * Math.cos(angle)
-    );
+    const offset = L.point(x, y);
     const centre = map.unproject(map.project([latitude, longitude], zoom).subtract(offset), zoom);
     map.setView(centre, zoom, { animate: false });
   }
@@ -183,8 +170,18 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
   let lastRoads = null;
   let lastReports = null;
   let lastIncidents = null;
+  let lastSignalsKey = '';
   let lastFleetKey = '';
   let lastFleetRoutesKey = '';
+
+  map.on('dragstart zoomstart', () => {
+    follow = false;
+  });
+  map.on('zoomend', () => {
+    const showSig = map.getZoom() >= 14;
+    if (showSig && !map.hasLayer(signalsLayer)) signalsLayer.addTo(map);
+    else if (!showSig && map.hasLayer(signalsLayer)) map.removeLayer(signalsLayer);
+  });
 
   const resize = () => {
     if (bearing !== null) face(bearing);
@@ -252,7 +249,7 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
           const label = report.description
             ? `${report.type.replace('_', ' ')}: ${report.description}`
             : report.type.replace('_', ' ');
-          L.circleMarker(latLng(report), { radius: 9, color: p.markerStroke, weight: 3, fillOpacity: 1 })
+          L.circleMarker(latLng(report), { radius: 6, color: p.markerStroke, weight: 1.5, fillOpacity: 0.92 })
             .setStyle({ fillColor: p.blockFill })
             .bindTooltip(h('span', null, label))
             .addTo(blocks);
@@ -264,12 +261,36 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
         incidents.clearLayers();
         for (const item of scene.incidents ?? []) {
           const label = item.from ? `${item.description} (${item.from})` : item.description;
-          L.circleMarker(latLng(item), { radius: 8, color: p.markerStroke, weight: 2, fillOpacity: 0.95 })
+          L.circleMarker(latLng(item), { radius: 5, color: p.markerStroke, weight: 1.5, fillOpacity: 0.82 })
             .setStyle({ fillColor: p.incidentFill })
             .bindTooltip(h('span', null, label))
             .addTo(incidents);
         }
       }
+
+      const sigList = scene.signals ?? [];
+      const sigKey = sigList.map((s) => s.id).join(',');
+      if (sigKey !== lastSignalsKey) {
+        lastSignalsKey = sigKey;
+        signalsLayer.clearLayers();
+        for (const sig of sigList) {
+          if (sig.latitude == null || sig.longitude == null) continue;
+          const el = h(
+            'span',
+            { class: 'mr-signal-pin', title: sig.name },
+            h('i', { class: 'sig-r' }),
+            h('i', { class: 'sig-y' }),
+            h('i', { class: 'sig-g' })
+          );
+          const m = L.marker([sig.latitude, sig.longitude], {
+            icon: L.divIcon({ html: el, className: 'mr-signal-wrap', iconSize: [18, 18], iconAnchor: [9, 9] }),
+            zIndexOffset: 250
+          });
+          m.bindTooltip(h('span', null, `${sig.name} · ${sig.statusLabel}`));
+          m.addTo(signalsLayer);
+        }
+      }
+      if (map.getZoom() < 14 && map.hasLayer(signalsLayer)) map.removeLayer(signalsLayer);
 
       const ambulances = scene.ambulances ?? [];
       const selectedId = scene.selectedAmbulanceId ?? '';
@@ -335,11 +356,24 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
                 'button',
                 {
                   type: 'button',
-                  class: `mr-pin-avatar ${statusClass} ${selected ? 'is-selected' : ''}`,
+                  class: `mr-pin-amb ${statusClass} ${selected ? 'is-selected' : ''}`,
                   'aria-label': amb.displayName
                 },
-                h('span', { class: 'mr-pin-circle', style: `background:${color}` }, amb.initials),
-                h('span', { class: 'mr-pin-tip' })
+                h(
+                  'span',
+                  { class: 'mr-pin-amb-icon', style: amb.status === 'active' ? `background:${color}` : '' },
+                  h(
+                    'svg',
+                    { viewBox: '0 0 24 24', width: '16', height: '16', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+                    h('path', { d: 'M10 10H6' }),
+                    h('path', { d: 'M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2' }),
+                    h('path', { d: 'M19 18h2a1 1 0 0 0 1-1v-3.28a1 1 0 0 0-.684-.948l-1.923-.641a1 1 0 0 1-.578-.502l-1.539-3.076A1 1 0 0 0 16.382 8H14' }),
+                    h('path', { d: 'M8 8v4' }),
+                    h('circle', { cx: '17', cy: '18', r: '2' }),
+                    h('circle', { cx: '7', cy: '18', r: '2' })
+                  )
+                ),
+                h('span', { class: 'mr-pin-amb-id' }, amb.shortId || amb.initials)
               )
             : h(
                 'button',
@@ -355,8 +389,8 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
             icon: L.divIcon({
               html: badge,
               className: 'mr-fleet-wrap',
-              iconSize: amb.initials ? (selected ? [56, 62] : [44, 50]) : [114, 30],
-              iconAnchor: amb.initials ? (selected ? [28, 58] : [22, 46]) : [57, 15]
+              iconSize: amb.initials ? [96, 48] : [114, 30],
+              iconAnchor: amb.initials ? [48, 22] : [57, 15]
             }),
             zIndexOffset: selected ? 600 : amb.status === 'active' ? 400 : 200
           });
@@ -440,9 +474,9 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
     },
     setTrafficVisible(visible) {
       if (visible) {
-        if (!map.hasLayer(liveFlowLayer)) liveFlowLayer.addTo(map);
-      } else if (map.hasLayer(liveFlowLayer)) {
-        map.removeLayer(liveFlowLayer);
+        if (!map.hasLayer(liveFlow)) liveFlow.addTo(map);
+      } else if (map.hasLayer(liveFlow)) {
+        map.removeLayer(liveFlow);
       }
     },
     resize() {

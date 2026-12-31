@@ -11,8 +11,22 @@ const vehicle = z.strictObject({
   weight: size(100), // tonnes
 });
 
-export const route = { body: z.strictObject({ origin: point, destination: point, vehicle }) };
+export const route = {
+  body: z.strictObject({
+    origin: point,
+    destination: point,
+    vehicle,
+    vehicleId: z.string().uuid().optional().nullable(),
+  }),
+};
 export const byId = { params: idParams };
+
+export const endTrip = {
+  params: idParams,
+  body: z.strictObject({
+    vehicleId: z.string().uuid().optional().nullable(),
+  }).optional(),
+};
 export const position = {
   params: idParams,
   body: z.strictObject({

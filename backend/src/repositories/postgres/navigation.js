@@ -36,13 +36,14 @@ export async function upsertAdminKey({ name, keyHash }, db = pool) {
 export async function insertTrip(trip, db = pool) {
   return one(
     await db.query(
-      `INSERT INTO nav_trips (client_id, tenant_id, ambulance_id, driver_user_id, fuel_consumption_l_per_100km, vehicle, origin, destination, state)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      `INSERT INTO nav_trips (client_id, tenant_id, ambulance_id, driver_user_id, vehicle_id, fuel_consumption_l_per_100km, vehicle, origin, destination, state)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
       [
         trip.clientId,
         trip.tenantId ?? null,
         trip.ambulanceId ?? null,
         trip.driverUserId ?? null,
+        trip.vehicleId ?? null,
         trip.fuelConsumptionLPer100km ?? null,
         trip.vehicle,
         trip.origin,

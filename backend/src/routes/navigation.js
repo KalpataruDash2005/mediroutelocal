@@ -117,6 +117,32 @@ export function navigationRoutes(limits) {
     });
   });
 
+  router.post('/drivers/session', async (req, res) => {
+    const email = String(req.body?.email ?? req.auth?.email ?? '').trim().toLowerCase() || null;
+    const phone = String(req.body?.phone ?? req.auth?.phone ?? email ?? '').trim();
+    const name = String(req.body?.name ?? req.auth?.fullName ?? email ?? 'Driver').trim();
+    if (!phone && !email) {
+      throw invalid('Driver phone or email is required to start logbook session.');
+    }
+    let driver = (phone ? await vehiclesRepo.findDriverByPhone(phone) : null) ||
+      (email ? await vehiclesRepo.findDriverByEmail(email) : null);
+    if (!driver) {
+      driver = await vehiclesRepo.createDriver({
+        name,
+        phone: phone || email,
+        email,
+        passwordHash: await hashPassword(newKey()),
+      });
+    }
+    const vehicles = await vehiclesRepo.listVehicles(driver.id);
+    res.json({
+      data: {
+        driver: { id: driver.id, name: driver.name, phone: driver.phone, email: driver.email ?? email },
+        vehicles,
+      },
+    });
+  });
+
   router.get('/vehicles/summary', requireRbac('fleet:read', 'fleet:ambulances:read'), async (req, res) => {
     const isAdmin =
       req.navClient.role === 'admin' ||
@@ -212,7 +238,7 @@ export function navigationRoutes(limits) {
     200,
     ['driver:trip:own'],
   );
-  handle('post', '/trips/:id/end', schemas.byId, async (_id, { params, body }, client, ctx) => {
+  handle('post', '/trips/:id/end', schemas.endTrip, async (_id, { params, body }, client, ctx) => {
     const trip = await trips.getTrip(client, params.id, ctx).catch(() => null);
     const ended = await trips.endTrip(client, params.id, ctx);
     const vehicleId = typeof body?.vehicleId === 'string' && body.vehicleId.trim() ? body.vehicleId.trim() : null;
@@ -244,5 +270,49 @@ export function navigationRoutes(limits) {
   });
   handle('get', '/reports', schemas.reportArea, (_client, { query }) => trips.listReports(query));
   handle('delete', '/reports/:id', schemas.byId, (client, { params }) => trips.removeReport(client, params.id));
+
+  const signalCache = new Map();
+  router.get('/signals', async (req, res) => {
+    const south = Number(req.query?.south ?? 22.22);
+    const west = Number(req.query?.west ?? 73.10);
+    const north = Number(req.query?.north ?? 22.39);
+    const east = Number(req.query?.east ?? 73.28);
+    if (![south, west, north, east].every(Number.isFinite) || north <= south || east <= west) {
+      throw invalid('Valid bounding box coordinates are required.');
+    }
+    const key = [south, west, north, east].map((n) => n.toFixed(2)).join(':');
+    const cached = signalCache.get(key);
+    if (cached && Date.now() - cached.at < 30 * 60 * 1000) {
+      return res.json({ data: cached.data });
+    }
+    const query = `[out:json][timeout:10];(node["highway"="traffic_signals"](${south},${west},${north},${east});node["crossing"="traffic_signals"](${south},${west},${north},${east}););out body;`;
+    try {
+      const resp = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'MediRoute/1.0',
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) throw new Error(`Overpass HTTP ${resp.status}`);
+      const json = await resp.json();
+      const signals = (json.elements ?? []).slice(0, 120).map((el) => ({
+        id: String(el.id),
+        latitude: el.lat,
+        longitude: el.lon,
+        name: el.tags?.name || el.tags?.['name:en'] || 'Traffic Signal Junction',
+        status: 'unverified_phase',
+        statusLabel: 'OSM Signal Junction (live red/green phase not broadcast)',
+      }));
+      const data = { signals, livePhaseAvailable: false, count: signals.length };
+      signalCache.set(key, { at: Date.now(), data });
+      res.json({ data });
+    } catch {
+      res.json({ data: { signals: cached?.data?.signals ?? [], livePhaseAvailable: false, count: 0 } });
+    }
+  });
   return router;
 }

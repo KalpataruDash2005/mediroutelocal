@@ -23,6 +23,7 @@ export const registerUser = {
     role: z.enum(GPS_ROLES),
     organizationName: text(200).optional(),
     vehicleCallSign: text(80).optional(),
+    vehicleType: text(40).optional(),
   }),
 };
 

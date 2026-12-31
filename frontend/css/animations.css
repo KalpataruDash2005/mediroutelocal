@@ -586,8 +586,11 @@ html {
   padding: 0 var(--pad) 28px;
   display: flex;
   justify-content: space-between;
-  align-items: end;
+  align-items: center;
   gap: 20px;
+}
+.pin-head h2 {
+  margin: 0;
 }
 .pin-track {
   display: flex;

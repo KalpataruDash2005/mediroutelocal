@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>MediRoute — Superadmin Fleet Control</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <main class="mr-app drv is-superadmin" data-portal="admin">
+      <!-- Full-viewport interactive fleet map -->
+      <div
+        id="nav-map"
+        class="mr-map"
+        role="region"
+        aria-label="Superadmin live fleet map"
+      ></div>
+
+      <p class="mr-credit">
+        <a href="https://leafletjs.com" target="_blank" rel="noreferrer">Leaflet</a> | &copy;
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>
+      </p>
+
+      <!-- Isolated Superadmin Fleet Command Center -->
+      <section id="superadmin-shell" class="mr-admin-shell" aria-label="Superadmin Fleet Control Room">
+        <aside class="mr-sa-sidebar" aria-label="Superadmin navigation">
+          <div class="mr-sa-brand">
+            <span class="mr-sa-brand-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path d="M25 6 Q30 29 58 38" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M6 25 Q29 30 38 58" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M41 7 Q38.5 13.5 36.2 18.8" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M7 41 Q13.5 38.5 18.8 36.2" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M57 23 Q50.5 24.8 45.2 26.4" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M23 57 Q24.8 50.5 26.4 45.2" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+              </svg>
+            </span>
+            <div>
+              <strong>MediRoute</strong>
+              <small>Fleet Control</small>
+            </div>
+          </div>
+          <nav class="mr-sa-nav">
+            <button type="button" class="mr-sa-nav-btn is-active" data-sa-tab="tracking">
+              <i data-lucide="map-pin" aria-hidden="true"></i>
+              <span>Tracking</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="maintenance">
+              <i data-lucide="wrench" aria-hidden="true"></i>
+              <span>Maintenance</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="fuel">
+              <i data-lucide="fuel" aria-hidden="true"></i>
+              <span>Fuel</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="vehicles">
+              <i data-lucide="users" aria-hidden="true"></i>
+              <span>Captains</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="notifications">
+              <i data-lucide="bell" aria-hidden="true"></i>
+              <span>Notification</span>
+              <span id="sa-notif-badge" class="mr-sa-badge">0</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="chat">
+              <i data-lucide="message-square" aria-hidden="true"></i>
+              <span>Chat</span>
+              <span id="sa-chat-badge" class="mr-sa-badge">0</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="help">
+              <i data-lucide="help-circle" aria-hidden="true"></i>
+              <span>Help center</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="settings">
+              <i data-lucide="settings" aria-hidden="true"></i>
+              <span>Settings</span>
+            </button>
+          </nav>
+          <div class="mr-sa-user-foot">
+            <span class="mr-sa-avatar-sm">MO</span>
+            <div class="mr-sa-user-meta">
+              <strong>MediRoute Owner</strong>
+              <small>Superadmin</small>
+            </div>
+            <button id="btn-admin-signout" type="button" class="mr-sa-logout" aria-label="Log Out" title="Log Out">
+              <i data-lucide="log-out" aria-hidden="true"></i>
+            </button>
+          </div>
+        </aside>
+
+        <aside id="sa-tracking-col" class="mr-sa-list-col" aria-label="Registered Vehicles">
+          <div class="mr-sa-list-head">
+            <h1>Tracking vehicles</h1>
+            <span id="admin-fleet-pill" class="mr-sa-pill">Online: 0 · On Map: 0 · Registered: 0 · Trips: 0</span>
+          </div>
+          <label class="mr-search-box">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <span class="sr-only">Search registered vehicles</span>
+            <input id="admin-search-input" type="search" placeholder="Search vehicle, driver, phone..." autocomplete="off" />
+          </label>
+          <div class="mr-sa-tabs" role="group" aria-label="Filter fleet status">
+            <button type="button" class="mr-sa-tab-btn is-active" data-admin-status="all">All Vehicles</button>
+            <button type="button" class="mr-sa-tab-btn" data-admin-status="active">On Duty (Live)</button>
+          </div>
+          <ul id="admin-fleet-list" class="mr-sa-cards mr-admin-scroll"></ul>
+          <div class="mr-sa-list-foot">
+            <button id="btn-admin-refresh" type="button" class="mr-sa-add-btn">↻ Refresh Live Fleet</button>
+          </div>
+        </aside>
+
+        <div class="mr-sa-topbar" aria-label="Map layers and tools">
+          <button type="button" class="mr-sa-map-pill is-active" data-map-layer="map">Map</button>
+          <button type="button" class="mr-sa-map-pill" data-map-layer="satellite">Satellite</button>
+          <button type="button" class="mr-sa-map-pill is-active" data-map-layer="layers">Layers</button>
+          <span class="mr-sa-pill-sep" aria-hidden="true"></span>
+          <button id="btn-admin-theme" type="button" class="mr-sa-map-pill">Theme</button>
+        </div>
+
+        <section id="admin-float-card" class="mr-sa-float-card hidden" aria-label="Selected vehicle live GPS">
+          <button id="btn-sa-close-float" type="button" class="mr-close-btn mr-sa-float-close" aria-label="Close vehicle details">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+          <div id="admin-float-body" class="mr-sa-float-body"></div>
+        </section>
+
+        <section id="sa-subpage-panel" class="mr-sa-subpage hidden" aria-label="Superadmin section">
+          <div id="sa-maintenance-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Fleet Maintenance Records</h2>
+              <p class="mr-note">Service history, repairs, and readiness across all Captain vehicles.</p>
+            </div>
+            <div id="sa-maint-list" class="mr-sa-table-wrap"></div>
+          </div>
+          <div id="sa-fuel-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Fleet Fuel &amp; Usage Records</h2>
+              <p class="mr-note">Fuel entries, liters, cost, and efficiency logged by Captains.</p>
+            </div>
+            <div id="admin-kpi-grid" class="mr-sa-kpi-grid"></div>
+            <div id="sa-fuel-list" class="mr-sa-table-wrap" style="margin-top:16px"></div>
+          </div>
+          <div id="sa-vehicles-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Captains &amp; Vehicles</h2>
+              <p class="mr-note">Manage registered Captains, assigned vehicles, trips, distance, and fuel efficiency.</p>
+            </div>
+            <div id="admin-vehicles-table" class="mr-sa-table-wrap"></div>
+          </div>
+          <div id="sa-notifications-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Notifications &amp; Alerts</h2>
+              <p class="mr-note">Live dispatch, road closure, fuel, and maintenance updates.</p>
+            </div>
+            <ul id="sa-notif-list" class="mr-list"></ul>
+          </div>
+          <div id="sa-chat-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Captain Chat</h2>
+              <p class="mr-note">Direct two-way messaging between Superadmin and on-duty Captains.</p>
+            </div>
+            <div id="sa-chat-thread" class="mr-chat-thread"></div>
+            <form id="sa-chat-form" class="mr-chat-form">
+              <input id="sa-chat-input" type="text" placeholder="Message Captains..." autocomplete="off" required />
+              <button type="submit" class="mr-btn-primary">Send</button>
+            </form>
+          </div>
+          <div id="sa-help-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Help Center</h2>
+              <p class="mr-note">Superadmin Fleet Control &amp; Captain coordination guide.</p>
+            </div>
+            <div class="mr-help-grid">
+              <article class="mr-help-card"><h3>Live Fleet Tracking</h3><p>Select any Captain card in Tracking to view live GPS coordinates, speed, and active route on the right map.</p></article>
+              <article class="mr-help-card"><h3>Captain Coordination</h3><p>Use Captain Chat to send priority dispatch instructions or respond to road obstacle alerts.</p></article>
+              <article class="mr-help-card"><h3>Fuel &amp; Maintenance</h3><p>Every fuel refill and maintenance log submitted by a Captain syncs here for fleet usage tracking.</p></article>
+            </div>
+          </div>
+          <div id="sa-settings-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Settings</h2>
+            </div>
+            <div class="mr-sa-settings-card">
+              <p class="mr-note">Switch Black &amp; White Light/Dark theme.</p>
+              <div class="mr-row-actions">
+                <button id="btn-sa-theme-toggle" type="button" class="mr-btn-primary">Cycle Theme (Auto / Light / Dark)</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Toast Notifications -->
+      <p id="toast" class="mr-toast hidden" role="status">
+        <span id="toast-text"></span>
+        <button id="toast-undo" type="button" class="hidden">Undo</button>
+      </p>
+
+      <!-- Map Zoom & Recentre Controls -->
+      <div class="mr-map-controls" role="group" aria-label="Map controls">
+        <button id="btn-zoom-in" type="button" class="mr-round" aria-label="Zoom in">
+          <i data-lucide="plus" aria-hidden="true"></i>
+        </button>
+        <button id="btn-zoom-out" type="button" class="mr-round" aria-label="Zoom out">
+          <i data-lucide="minus" aria-hidden="true"></i>
+        </button>
+        <button id="btn-follow" type="button" class="mr-round" aria-label="Recentre map">
+          <i data-lucide="crosshair" aria-hidden="true"></i>
+        </button>
+      </div>
+    </main>
+
+    <dialog id="confirm-dialog" class="drv-dialog" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title">Confirm</h2>
+        <p id="confirm-message"></p>
+        <div class="drv-dialog-actions">
+          <button value="cancel" class="mr-btn-outline">Cancel</button>
+          <button id="confirm-ok" value="ok" class="drv-primary">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

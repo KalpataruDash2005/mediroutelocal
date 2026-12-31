@@ -228,16 +228,19 @@ const rules = {
   name: v => v.trim() ? '' : 'Enter your full name.',
   email: v => emailOk(v.trim()) ? '' : 'Enter a valid email address.',
   password: v => (mode === 'login' ? (v.length >= 1 ? '' : 'Enter your password.') : (v.length >= 8 ? '' : 'Use at least 8 characters.')),
-  confirm: v => v && v === $('#password').value ? '' : 'Passwords do not match.'
+  confirm: v => v && v === $('#password').value ? '' : 'Passwords do not match.',
+  vehicleCallSign: v => v.trim() ? '' : 'Enter your vehicle number / plate.'
 };
 form.addEventListener('submit', async e => {
   e.preventDefault();
   let first;
   Object.entries(rules).forEach(([id, check]) => {
     const input = $('#' + id);
-    const skip = mode === 'login' && (id === 'name' || id === 'confirm');
+    if (!input) return;
+    const skip = mode === 'login' && (id === 'name' || id === 'confirm' || id === 'vehicleCallSign');
     const error = skip ? '' : check(input.value);
-    $('#' + id + '-e').textContent = error;
+    const errEl = $('#' + (id === 'vehicleCallSign' ? 'vehicle' : id) + '-e');
+    if (errEl) errEl.textContent = error;
     input.setAttribute('aria-invalid', Boolean(error));
     if (error) first ??= input;
   });
@@ -258,6 +261,7 @@ form.addEventListener('submit', async e => {
   const password = $('#password').value;
   const fullName = $('#name').value.trim();
   const vehicleCallSign = $('#vehicleCallSign')?.value.trim() || '';
+  const vehicleType = $('#vehicleType')?.value || 'ambulance';
 
   try {
     const endpoint = mode === 'register' ? '/v1/auth/register' : '/v1/auth/login';
@@ -267,7 +271,8 @@ form.addEventListener('submit', async e => {
           email,
           password,
           role,
-          ...(vehicleCallSign ? { vehicleCallSign } : {})
+          vehicleCallSign,
+          vehicleType
         }
       : { email, password, role };
 
@@ -282,12 +287,14 @@ form.addEventListener('submit', async e => {
     }
 
     const session = payload.data;
-    localStorage.setItem('mediroute.token', JSON.stringify(session.accessToken));
-    localStorage.setItem('mediroute.user', JSON.stringify(session.user));
-    msgEl.textContent = 'Authenticated. Launching MediRoute GPS…';
+    const isAdmin = session.user?.role === 'SUPER_ADMIN' || session.user?.role === 'ORGANIZATION_ADMIN';
+    const prefix = isAdmin ? 'mediroute.admin' : 'mediroute.driver';
+    localStorage.setItem(`${prefix}.token`, JSON.stringify(session.accessToken));
+    localStorage.setItem(`${prefix}.user`, JSON.stringify(session.user));
+    msgEl.textContent = 'Authenticated. Launching MediRoute…';
     const rect = submitBtn.getBoundingClientRect();
     burst(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    window.location.assign('/app');
+    window.location.assign(isAdmin ? '/admin' : '/app');
   } catch (err) {
     msgEl.classList.add('bad');
     msgEl.textContent = err.message || 'Cannot reach server.';

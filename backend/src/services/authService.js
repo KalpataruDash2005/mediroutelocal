@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { pool, withTransaction } from '../config/database/postgres.js';
 import { reference, sessions, tenants, users } from '../repositories/postgres/index.js';
+import * as vehiclesRepo from '../repositories/postgres/vehicles.js';
 import { loginFailures } from '../repositories/redis/index.js';
 import { LOGIN_MAX_FAILURES } from '../constants/index.js';
 import { AppError, conflict, forbidden, invalid, notFound, unauthenticated } from '../utils/errors.js';
@@ -151,14 +152,31 @@ export async function registerUser(input, requestId) {
 
       if (input.role === 'DRIVER' && input.vehicleCallSign?.trim()) {
         const callSign = input.vehicleCallSign.trim().toUpperCase();
+        const vehicleType = (input.vehicleType || 'ambulance').trim();
         const ambRes = await db.query(
           `INSERT INTO ambulances (tenant_id, call_sign, display_name, vehicle_type, status, assigned_driver_id)
-           VALUES ($1, $2, $2, 'ambulance', 'available', $3)
+           VALUES ($1, $2, $2, $4, 'available', $3)
            ON CONFLICT (tenant_id, call_sign) DO UPDATE SET assigned_driver_id = EXCLUDED.assigned_driver_id
            RETURNING id`,
-          [tenant.id, callSign, user.id],
+          [tenant.id, callSign, user.id, vehicleType],
         );
         user = await users.updateUser(tenant.id, user.id, { ambulanceId: ambRes.rows[0].id }, db);
+        let navDriver = await vehiclesRepo.findDriverByEmail(input.email, db);
+        if (!navDriver) {
+          navDriver = await vehiclesRepo.createDriver(
+            {
+              name: input.fullName,
+              phone: input.email,
+              email: input.email,
+              passwordHash,
+            },
+            db,
+          );
+        }
+        await vehiclesRepo.createVehicle(
+          { driverId: navDriver.id, callSign, vehicleType },
+          db,
+        );
       }
 
       await record(
@@ -194,18 +212,17 @@ export async function login({ email, password, role }, { requestId, ip }) {
   if (attempts > LOGIN_MAX_FAILURES) throw lockedOut();
 
   const user = await users.findUserByEmailForLogin(email);
-  const matches = await verifyPassword(password, user?.passwordHash);
+  if (!user) {
+    logger.warn('failed login for unknown account', { requestId, ip });
+    throw unauthenticated('Account not registered. Please register first.');
+  }
+  const matches = await verifyPassword(password, user.passwordHash);
   if (!matches || user.status !== 'active' || user.tenantStatus !== 'active') {
-    if (user) {
-      await record(actorOf(user, requestId), 'auth.login_failed', {
-        targetType: 'user',
-        targetId: user.id,
-        details: { attempts, locked: attempts >= LOGIN_MAX_FAILURES, ip },
-      });
-    } else {
-      // No tenant to audit against.
-      logger.warn('failed login for unknown account', { requestId, ip });
-    }
+    await record(actorOf(user, requestId), 'auth.login_failed', {
+      targetType: 'user',
+      targetId: user.id,
+      details: { attempts, locked: attempts >= LOGIN_MAX_FAILURES, ip },
+    });
     throw badCredentials();
   }
   if (!roleMatches(user.role, role)) {

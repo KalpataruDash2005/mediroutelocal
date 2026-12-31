@@ -17,6 +17,10 @@ export async function findDriverByPhone(phone, db = pool) {
   return one(await db.query('SELECT * FROM nav_drivers WHERE phone = $1', [phone]));
 }
 
+export async function findDriverByEmail(email, db = pool) {
+  return one(await db.query('SELECT * FROM nav_drivers WHERE lower(email) = lower($1)', [email]));
+}
+
 export async function createVehicle({ driverId, callSign, vehicleType = 'ambulance' }, db = pool) {
   const code = `VEH-${randomBytes(2).toString('hex').toUpperCase()}`;
   return one(
@@ -30,21 +34,51 @@ export async function createVehicle({ driverId, callSign, vehicleType = 'ambulan
 }
 
 export async function listVehicles(driverId = null, db = pool) {
-  return many(
+  const rows = many(
     await db.query(
       driverId
-        ? `SELECT v.*, d.name AS driver_name, d.phone AS driver_phone, d.email AS driver_email
+        ? `SELECT v.*, d.name AS driver_name, d.phone AS driver_phone, d.email AS driver_email,
+                  t.id AS active_trip_id, t.origin AS active_origin, t.destination AS active_destination,
+                  t.state AS active_trip_state, t.created_at AS active_trip_started_at
            FROM nav_vehicles v
            LEFT JOIN nav_drivers d ON d.id = v.driver_id
+           LEFT JOIN LATERAL (
+             SELECT id, origin, destination, state, created_at
+             FROM nav_trips
+             WHERE vehicle_id = v.id AND status = 'active'
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) t ON true
            WHERE v.driver_id = $1
            ORDER BY v.duty_enabled DESC, v.created_at DESC`
-        : `SELECT v.*, d.name AS driver_name, d.phone AS driver_phone, d.email AS driver_email
+        : `SELECT v.*, d.name AS driver_name, d.phone AS driver_phone, d.email AS driver_email,
+                  t.id AS active_trip_id, t.origin AS active_origin, t.destination AS active_destination,
+                  t.state AS active_trip_state, t.created_at AS active_trip_started_at
            FROM nav_vehicles v
            LEFT JOIN nav_drivers d ON d.id = v.driver_id
+           LEFT JOIN LATERAL (
+             SELECT id, origin, destination, state, created_at
+             FROM nav_trips
+             WHERE vehicle_id = v.id AND status = 'active'
+             ORDER BY created_at DESC
+             LIMIT 1
+           ) t ON true
            ORDER BY v.duty_enabled DESC, v.last_location_at DESC NULLS LAST, v.created_at DESC`,
       driverId ? [driverId] : [],
     ),
   );
+  return rows.map((row) => {
+    const tripState = row.activeTripState ?? null;
+    const { activeTripState: _drop, ...rest } = row;
+    return {
+      ...rest,
+      activeRouteGeometry: tripState?.route?.geometry ?? null,
+      activeDistanceKm: tripState?.route?.distanceKm ?? null,
+      activeEtaSeconds: tripState?.route?.durationSeconds ?? null,
+      activeReroutes: tripState?.reroutes ?? 0,
+      activeLogs: Array.isArray(tripState?.logs) ? tripState.logs.slice(-5) : [],
+    };
+  });
 }
 
 export async function getFleetSummary(db = pool) {

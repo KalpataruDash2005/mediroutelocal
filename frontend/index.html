@@ -278,7 +278,8 @@
   <label for="email">Email</label><div class="input"><input id="email" name="email" type="email" autocomplete="email" autocapitalize="none" inputmode="email" enterkeyhint="next" aria-describedby="email-e"></div><p class="err" id="email-e"></p>
   <label for="password">Password</label><div class="input"><input id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="done" aria-describedby="password-e"><button type="button" class="eye" aria-pressed="false">Show</button></div><p class="err" id="password-e"></p>
   <div class="reg-only"><label for="confirm">Confirm password</label><div class="input"><input id="confirm" name="confirm" type="password" autocomplete="new-password" enterkeyhint="done" aria-describedby="confirm-e"><button type="button" class="eye" aria-pressed="false">Show</button></div><p class="err" id="confirm-e"></p></div>
-  <div class="reg-only"><label for="vehicleCallSign">Vehicle Call Sign (Optional)</label><div class="input"><input id="vehicleCallSign" name="vehicleCallSign" type="text" placeholder="e.g. GJ-06-AMB-108" enterkeyhint="done"></div><p class="err"></p></div>
+  <div class="reg-only"><label for="vehicleCallSign">Vehicle Number / Plate</label><div class="input"><input id="vehicleCallSign" name="vehicleCallSign" type="text" required placeholder="e.g. GJ-06-AMB-108" enterkeyhint="next" aria-describedby="vehicle-e"></div><p class="err" id="vehicle-e"></p></div>
+  <div class="reg-only"><label for="vehicleType">Vehicle Type</label><div class="input"><select id="vehicleType" name="vehicleType"><option value="ambulance">Ambulance</option><option value="car">Car / Van</option><option value="two_wheeler">Two-Wheeler / Bike</option><option value="truck">Truck / Cargo</option><option value="bus">Bus</option></select></div></div>
   <button class="btn submit" data-no-roll>Login</button>
   <p class="msg" role="status"></p>
  </form>
