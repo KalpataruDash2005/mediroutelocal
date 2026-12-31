@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>MediRoute — Superadmin Fleet Control</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body>
     <main class="mr-app drv is-superadmin" data-portal="admin">
@@ -75,6 +78,10 @@
               <i data-lucide="settings" aria-hidden="true"></i>
               <span>Settings</span>
             </button>
+            <button id="btn-sa-test-tab" type="button" class="mr-sa-nav-btn hidden" data-sa-tab="test">
+              <i data-lucide="flask-conical" aria-hidden="true"></i>
+              <span>TEST</span>
+            </button>
           </nav>
           <div class="mr-sa-user-foot">
             <span class="mr-sa-avatar-sm">MO</span>
@@ -108,7 +115,7 @@
           </div>
         </aside>
 
-        <div class="mr-sa-topbar" aria-label="Map layers and tools">
+        <div id="sa-topbar" class="mr-sa-topbar" aria-label="Map layers and tools">
           <button type="button" class="mr-sa-map-pill is-active" data-map-layer="map">Map</button>
           <button type="button" class="mr-sa-map-pill" data-map-layer="satellite">Satellite</button>
           <button type="button" class="mr-sa-map-pill is-active" data-map-layer="layers">Layers</button>
@@ -186,6 +193,7 @@
               </div>
             </div>
           </div>
+          <div id="sa-test-view" class="hidden mr-tc-root"></div>
         </section>
       </section>
 

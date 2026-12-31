@@ -70,6 +70,15 @@ export async function seedFleet({ log = console.log } = {}) {
       );
     };
 
+    // Platform Super Admin (for Test Center & platform:manage)
+    await upsertUser({
+      id: '11111111-1111-4111-8111-bbbbbbbb9999',
+      tenantId: ORG_1,
+      email: 'superadmin@mediroute.local',
+      fullName: 'MediRoute Super Admin',
+      role: 'SUPER_ADMIN',
+    });
+
     // Org 1 Admin & Drivers
     await upsertUser({
       id: '11111111-1111-4111-8111-bbbbbbbb0000',

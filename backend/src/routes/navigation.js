@@ -12,8 +12,8 @@ import { conflict, forbidden, invalid, notFound, unauthenticated } from '../util
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import * as schemas from '../validators/navigation.js';
 
-const ADMIN_EMAIL = (process.env.SUPERADMIN_EMAIL || 'admin@mediroute.local').toLowerCase();
-const ADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD || 'MediRoute@2026';
+const ADMIN_EMAIL = (process.env.SUPERADMIN_EMAIL || (process.env.NODE_ENV === 'production' ? '' : 'admin@mediroute.local')).toLowerCase();
+const ADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'MediRoute@2026');
 
 export function navigationRoutes(limits) {
   const router = Router();
@@ -22,6 +22,9 @@ export function navigationRoutes(limits) {
     res.json({ data: await trips.getSharedTrip(req.params.token) });
   });
   router.post('/admin-login', express.json({ limit: '4kb' }), async (req, res) => {
+    if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+      throw unauthenticated('Legacy admin login is disabled until SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD are configured.');
+    }
     const email = String(req.body?.email ?? '').trim().toLowerCase();
     const password = String(req.body?.password ?? '');
     if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {

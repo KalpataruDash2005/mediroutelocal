@@ -9,19 +9,19 @@ import { costingFor } from './costing.js';
 import { buildRouteEfficiency, calculateEstimatedFuel } from './fuelCalculator.js';
 import { lineMetres, metres, nearestOnLine, viaPoints } from './geo.js';
 import { hashKey, newKey } from './keys.js';
-import { BLOCK_NEAR_M, OFF_ROUTE_FIXES, OFF_ROUTE_M, RECHECK_MS, etaSeverity, offerReason } from './rerouteRule.js';
+import { BLOCK_NEAR_M, OFF_ROUTE_FIXES, OFF_ROUTE_M, RECHECK_MS, REROUTE_DELAY_SECONDS, etaSeverity, offerReason } from './rerouteRule.js';
 import { estimateResources, selectBestRoute } from './routeOptimizer.js';
 import * as tomtom from './tomtomClient.js';
 import * as traffic from './trafficService.js';
 import * as router from './valhallaClient.js';
 
 const AREA_PAD_DEGREES = 0.05;
-const MAX_ACCURACY_M = 100;
+export const MAX_ACCURACY_M = 100;
 const SAMPLE_MIN_S = 3;
 const SAMPLE_MAX_S = 60;
 const SAMPLE_MAX_KPH = 150;
 const ENDPOINT_M = 150; // standing at the pickup or hospital is not congestion
-const SAME_ROAD_M = 20;
+export const SAME_ROAD_M = 20;
 const ROUTE_CACHE_TTL_MS = 15_000;
 const DUPLICATE_REPORT_M = 100;
 const routeCache = new Map();
@@ -78,7 +78,7 @@ async function activeBlocks(area) {
 }
 
 /** Fastest, safest, and most resource-efficient route that avoids reported blocks. */
-async function bestRoute(from, to, costing, blocks, vehicle = { type: 'ambulance' }) {
+export async function bestRoute(from, to, costing, blocks, vehicle = { type: 'ambulance' }) {
   const key = routeCacheKey(from, to, costing, blocks);
   const cached = routeCache.get(key);
   if (cached && Date.now() - cached.at < ROUTE_CACHE_TTL_MS) {
@@ -88,22 +88,42 @@ async function bestRoute(from, to, costing, blocks, vehicle = { type: 'ambulance
   routeCacheMisses += 1;
   let result;
   try {
-    const candidates = await router.routeCandidates([from, to], costing, { avoid: blocks, alternates: 2 });
-    const best = selectBestRoute(candidates, vehicle, blocks);
-    const alt = candidates.find((c) => c.geometry !== best.geometry && c.distanceKm !== best.distanceKm) ?? null;
+    const candidates = await router.routeCandidates([from, to], costing, { avoid: blocks, alternates: 3 });
+    const clean = blocks.length
+      ? candidates.filter((c) => blocks.every((b) => nearestOnLine(b, c.geometry ?? []).distance >= BLOCK_NEAR_M))
+      : candidates;
+    const poolCandidates = clean.length ? clean : candidates;
+    const best = selectBestRoute(poolCandidates, vehicle, blocks);
+    const alts = poolCandidates
+      .filter((c) => c.geometry !== best.geometry && c.distanceKm !== best.distanceKm)
+      .slice(0, 3);
+    const alt = alts[0] ?? null;
     result = {
       ...best,
       alternativeRoute: alt ? { distanceKm: alt.distanceKm, durationSeconds: alt.durationSeconds } : null,
-      blocksIgnored: false,
+      alternativeRoutes: alts.map((a) => ({
+        distanceKm: a.distanceKm,
+        durationSeconds: a.durationSeconds,
+        geometry: a.geometry,
+      })),
+      blocksIgnored: blocks.length > 0 && clean.length === 0,
     };
   } catch (error) {
     if (error.code !== 'NO_ROUTE' || !blocks.length) throw error;
-    const candidates = await router.routeCandidates([from, to], costing, { alternates: 2 });
+    const candidates = await router.routeCandidates([from, to], costing, { alternates: 3 });
     const best = selectBestRoute(candidates, vehicle, []);
-    const alt = candidates.find((c) => c.geometry !== best.geometry && c.distanceKm !== best.distanceKm) ?? null;
+    const alts = candidates
+      .filter((c) => c.geometry !== best.geometry && c.distanceKm !== best.distanceKm)
+      .slice(0, 3);
+    const alt = alts[0] ?? null;
     result = {
       ...best,
       alternativeRoute: alt ? { distanceKm: alt.distanceKm, durationSeconds: alt.durationSeconds } : null,
+      alternativeRoutes: alts.map((a) => ({
+        distanceKm: a.distanceKm,
+        durationSeconds: a.durationSeconds,
+        geometry: a.geometry,
+      })),
       blocksIgnored: true,
     };
   }
@@ -165,6 +185,22 @@ const present = (trip, state = trip.state) => {
           : null,
     },
     route: state.route,
+    alternativeRoutes: state.route?.alternativeRoutes ?? [],
+    estimatedArrivalAt: state.route?.durationSeconds
+      ? new Date(Date.now() + state.route.durationSeconds * 1000).toISOString()
+      : null,
+    delayAlert:
+      (state.etaDiffSeconds ?? 0) >= 180
+        ? {
+            level: state.etaSeverity ?? etaSeverity(state.etaDiffSeconds),
+            delayMinutes: Math.max(1, Math.round((state.etaDiffSeconds ?? 0) / 60)),
+            askDriverObstacle: (state.etaDiffSeconds ?? 0) < 300,
+            message:
+              (state.etaDiffSeconds ?? 0) >= 300
+                ? `ETA delayed by +${Math.round((state.etaDiffSeconds ?? 0) / 60)} min. Switching to alternative route.`
+                : `ETA delayed by +${Math.round((state.etaDiffSeconds ?? 0) / 60)} min. Is there an obstacle or traffic ahead?`,
+          }
+        : null,
     offer: state.offer,
     traffic: trafficNote(),
   };
@@ -284,40 +320,31 @@ async function learnSpeed(trip, last, position, simulated) {
   return segments.map((segment) => segment.id);
 }
 
-export async function addPosition({ id: clientId, simulated }, tripId, input, ctx = null) {
-  const trip = await ownTrip(clientId, tripId, ctx);
-  if (trip.status !== 'active') throw conflict('This trip has ended.');
-  const now = Date.now();
-  const state = { ...trip.state };
-  const accuracy = input.accuracy ?? 0;
-  if (accuracy > MAX_ACCURACY_M) return { ...present(trip), ignored: 'accuracy', changed: false };
-
-  const position = { ...input, at: now };
-  const prevLast = state.last;
-  let distanceTravelledKm = Number(trip.distanceTravelledKm ?? state.distanceTravelledKm ?? 0);
-  if (prevLast) {
-    const stepKm = metres(prevLast, position) / 1000;
-    if (stepKm > 0 && stepKm < 5) {
-      distanceTravelledKm = Math.round((distanceTravelledKm + stepKm) * 1000) / 1000;
-    }
+/**
+ * Evaluates a GPS position against the active route using the exact production
+ * off-route, blockage-ahead, ETA, and offer rules. Shared by live trips and Test Center.
+ */
+export async function evaluateRoutePosition({
+  state,
+  position,
+  destination,
+  costing,
+  blocks = [],
+  tomtomIncidents = [],
+  simulatedDelaySeconds = 0,
+  vehicle = { type: 'ambulance' },
+  now = Date.now(),
+  forceRecheck = false,
+}) {
+  const accuracy = position.accuracy ?? 0;
+  if (accuracy > MAX_ACCURACY_M) {
+    return { ignored: 'accuracy', offRoute: false, changed: false, blockedAhead: false };
   }
-  state.distanceTravelledKm = distanceTravelledKm;
+
   const line = state.route.geometry;
   const nearest = nearestOnLine(position, line);
   const offRoute = nearest.distance > OFF_ROUTE_M + accuracy;
-  state.offRouteFixes = offRoute ? state.offRouteFixes + 1 : 0;
-
-  const costing = costingFor(trip.vehicle);
-  const [edges, blocks] = await Promise.all([
-    learnSpeed(trip, state.last, position, simulated),
-    activeBlocks(areaAround(position, trip.destination)),
-  ]);
-  state.last = {
-    latitude: position.latitude,
-    longitude: position.longitude,
-    at: now,
-    edges,
-  };
+  state.offRouteFixes = offRoute ? (state.offRouteFixes ?? 0) + 1 : 0;
 
   const remaining = [[position.latitude, position.longitude], ...line.slice(nearest.segment + 1)];
   const aheadBlocks = state.route.blocksIgnored
@@ -328,9 +355,8 @@ export async function addPosition({ id: clientId, simulated }, tripId, input, ct
   let changed = false;
 
   if (state.offRouteFixes >= OFF_ROUTE_FIXES) {
-    // The old route no longer applies, so there is nothing for the driver to choose between.
     const prev = state.route;
-    state.route = await bestRoute(position, trip.destination, costing, blocks);
+    state.route = await bestRoute(position, destination, costing, blocks, vehicle);
     state.deviations = (state.deviations ?? 0) + 1;
     state.reroutes = (state.reroutes ?? 0) + 1;
     state.etaSeverity = 'critical';
@@ -351,70 +377,149 @@ export async function addPosition({ id: clientId, simulated }, tripId, input, ct
     changed = true;
   } else if (
     !offRoute &&
-    (now - state.checkedAt >= RECHECK_MS || (blockedAhead && !state.offer && blockKey !== state.checkedBlockKey))
+    (forceRecheck || now - (state.checkedAt ?? 0) >= RECHECK_MS || (blockedAhead && !state.offer && blockKey !== state.checkedBlockKey))
   ) {
     state.checkedAt = now;
     state.checkedBlockKey = blockKey;
     state.risk = routeRisk(blocks);
     const prevDuration = state.route.durationSeconds;
     const [best, current] = await Promise.all([
-      bestRoute(position, trip.destination, costing, blocks, trip.vehicle),
-      router.route([position, trip.destination], costing, { via: viaPoints(remaining) }).catch((error) => {
+      bestRoute(position, destination, costing, blocks, vehicle),
+      router.route([position, destination], costing, { via: viaPoints(remaining) }).catch((error) => {
         if (error.code !== 'NO_ROUTE') throw error;
         return null;
       }),
     ]);
     const currentSeconds = current?.durationSeconds ?? null;
-    const currentMetrics = current ? estimateResources(current, trip.vehicle, blocks) : null;
-    const bestMetrics = best.optimization ?? estimateResources(best, trip.vehicle, blocks);
-    // Keep the arrival time honest: `durationSeconds` is the whole route at the speeds seen now.
+    const tomtomDelaySeconds = tomtomIncidents
+      .filter((inc) => (inc.delaySeconds ?? 0) > 0 && nearestOnLine(inc, remaining).distance < 60)
+      .reduce((sum, inc) => Math.max(sum, inc.delaySeconds ?? 0), 0);
+    const currentMetrics = current ? estimateResources(current, vehicle, blocks) : null;
+    const bestMetrics = best.optimization ?? estimateResources(best, vehicle, blocks);
     const share = lineMetres(remaining) / lineMetres(line);
     let projectedDuration = prevDuration;
     if (currentSeconds !== null && share > 0.05) {
       projectedDuration = Math.round(currentSeconds / Math.min(1, share));
-      state.route = { ...state.route, durationSeconds: projectedDuration };
     }
+    projectedDuration += tomtomDelaySeconds + simulatedDelaySeconds;
+    state.route = { ...state.route, durationSeconds: projectedDuration };
     const etaDiffSeconds = projectedDuration - prevDuration;
-    const severity = blockedAhead && etaDiffSeconds < 301 ? 'critical' : etaSeverity(etaDiffSeconds);
+    const treatedAsObstacle = etaDiffSeconds >= REROUTE_DELAY_SECONDS;
+    const severity = (blockedAhead || treatedAsObstacle) && etaDiffSeconds < 600 ? 'critical' : etaSeverity(etaDiffSeconds);
     state.etaDiffSeconds = etaDiffSeconds;
     state.etaSeverity = severity;
+    const effectiveCurrentSeconds = currentSeconds === null ? null : currentSeconds + tomtomDelaySeconds + simulatedDelaySeconds;
     const reason = offerReason({
-      currentSeconds,
+      currentSeconds: effectiveCurrentSeconds,
       bestSeconds: best.durationSeconds,
-      blockedAhead,
+      blockedAhead: blockedAhead || treatedAsObstacle,
       etaDiffSeconds,
       currentFuelLiters: currentMetrics?.fuelLiters,
       bestFuelLiters: bestMetrics?.fuelLiters,
     });
-    // A report on a neighbouring road can leave the best route unchanged: nothing to offer then.
     const same = best.geometry.every(([lat, lng]) => nearestOnLine({ latitude: lat, longitude: lng }, remaining).distance < SAME_ROAD_M);
     state.noAlternativeAvailable = Boolean(reason && same && (severity === 'critical' || severity === 'emergency' || blockedAhead));
-    const fuelSavedLiters =
-      currentMetrics && bestMetrics
-        ? Math.round((currentMetrics.fuelLiters - bestMetrics.fuelLiters) * 1000) / 1000
-        : null;
-    const costSavedInr =
-      currentMetrics && bestMetrics
-        ? Math.round((currentMetrics.fuelCostInr - bestMetrics.fuelCostInr) * 10) / 10
-        : null;
-    const co2SavedKg =
-      currentMetrics && bestMetrics
-        ? Math.round((currentMetrics.co2Kg - bestMetrics.co2Kg) * 1000) / 1000
-        : null;
-    state.offer = reason && !same
-      ? {
-          offerId: randomUUID(),
-          reason,
+
+    // When delay >= 5 min (treated as obstacle) or road is blocked and an alternative saves time, auto-reroute across the app.
+    if (treatedAsObstacle && !same && best.durationSeconds < (effectiveCurrentSeconds ?? Infinity)) {
+      const prev = state.route;
+      state.route = best;
+      state.reroutes = (state.reroutes ?? 0) + 1;
+      state.noAlternativeAvailable = false;
+      state.offer = null;
+      state.rerouteHistory = [
+        ...(state.rerouteHistory ?? []).slice(-9),
+        {
+          at: new Date(now).toISOString(),
+          reason: 'delay_obstacle',
           severity,
-          etaDiffSeconds,
-          savingSeconds: currentSeconds === null ? null : currentSeconds - best.durationSeconds,
-          fuelSavedLiters,
-          costSavedInr,
-          co2SavedKg,
-          route: best,
-        }
-      : null;
+          fromDurationSeconds: prev.durationSeconds,
+          toDurationSeconds: best.durationSeconds,
+        },
+      ];
+      state.logs = appendLog(state.logs, 'rerouted', `Delay >=5m (+${Math.round(etaDiffSeconds / 60)}m) treated as obstacle -> ${best.distanceKm} km`);
+      changed = true;
+    } else {
+      state.offer = reason && !same
+        ? {
+            offerId: randomUUID(),
+            reason,
+            severity,
+            etaDiffSeconds,
+            savingSeconds: effectiveCurrentSeconds === null ? null : effectiveCurrentSeconds - best.durationSeconds,
+            fuelSavedLiters:
+              currentMetrics && bestMetrics
+                ? Math.round((currentMetrics.fuelLiters - bestMetrics.fuelLiters) * 1000) / 1000
+                : null,
+            costSavedInr:
+              currentMetrics && bestMetrics
+                ? Math.round((currentMetrics.fuelCostInr - bestMetrics.fuelCostInr) * 10) / 10
+                : null,
+            co2SavedKg:
+              currentMetrics && bestMetrics
+                ? Math.round((currentMetrics.co2Kg - bestMetrics.co2Kg) * 1000) / 1000
+                : null,
+            route: best,
+          }
+        : null;
+    }
   }
+
+  return {
+    ignored: null,
+    offRoute,
+    changed,
+    blockedAhead,
+    nearestDistanceM: Math.round(nearest.distance),
+    aheadBlocks,
+  };
+}
+
+export async function addPosition({ id: clientId, simulated }, tripId, input, ctx = null) {
+  const trip = await ownTrip(clientId, tripId, ctx);
+  if (trip.status !== 'active') throw conflict('This trip has ended.');
+  const now = Date.now();
+  const state = { ...trip.state };
+  const accuracy = input.accuracy ?? 0;
+  if (accuracy > MAX_ACCURACY_M) return { ...present(trip), ignored: 'accuracy', changed: false };
+
+  const position = { ...input, at: now };
+  const prevLast = state.last;
+  let distanceTravelledKm = Number(trip.distanceTravelledKm ?? state.distanceTravelledKm ?? 0);
+  if (prevLast) {
+    const stepKm = metres(prevLast, position) / 1000;
+    if (stepKm > 0 && stepKm < 5) {
+      distanceTravelledKm = Math.round((distanceTravelledKm + stepKm) * 1000) / 1000;
+    }
+  }
+  state.distanceTravelledKm = distanceTravelledKm;
+
+  const costing = costingFor(trip.vehicle);
+  const area = areaAround(position, trip.destination);
+  const [edges, blocks, tomtomIncidents] = await Promise.all([
+    learnSpeed(trip, state.last, position, simulated),
+    activeBlocks(area),
+    tomtom.incidents(area),
+  ]);
+  state.last = {
+    latitude: position.latitude,
+    longitude: position.longitude,
+    at: now,
+    edges,
+  };
+
+  const evalRes = await evaluateRoutePosition({
+    state,
+    position,
+    destination: trip.destination,
+    costing,
+    blocks,
+    tomtomIncidents,
+    vehicle: trip.vehicle,
+    now,
+  });
+  const offRoute = evalRes.offRoute;
+  const changed = evalRes.changed;
 
   await navigation.updateTrip(trip.id, { state, distanceTravelledKm });
   if (ctx?.tenantId && ctx?.ambulanceScope) {

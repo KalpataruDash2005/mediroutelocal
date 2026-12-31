@@ -57,17 +57,26 @@ describe('traffic file', () => {
 });
 
 describe('vehicle costing', () => {
-  it('maps vehicles to router profiles', () => {
-    assert.deepEqual(costingFor({ type: 'two_wheeler' }), { costing: 'motorcycle' });
-    assert.deepEqual(costingFor({ type: 'ambulance' }), { costing: 'auto' });
-    assert.deepEqual(costingFor({ type: 'ambulance', height: 2.8 }), {
-      costing: 'truck',
-      costing_options: { truck: { height: 2.8 } },
-    });
-    assert.deepEqual(costingFor({ type: 'ambulance', width: 2.5, weight: 4.2 }), {
-      costing: 'truck',
-      costing_options: { truck: { width: 2.5, weight: 4.2 } },
-    });
+  it('maps vehicles to safe public-road router profiles', () => {
+    const moto = costingFor({ type: 'two_wheeler' });
+    assert.equal(moto.costing, 'motorcycle');
+    assert.equal(moto.costing_options.motorcycle.private_access_penalty, 10000);
+    assert.equal(moto.costing_options.motorcycle.exclude_unpaved, true);
+
+    const amb = costingFor({ type: 'ambulance' });
+    assert.equal(amb.costing, 'auto');
+    assert.equal(amb.costing_options.auto.private_access_penalty, 10000);
+
+    const tall = costingFor({ type: 'ambulance', height: 2.8 });
+    assert.equal(tall.costing, 'truck');
+    assert.equal(tall.costing_options.truck.height, 2.8);
+    assert.equal(tall.costing_options.truck.private_access_penalty, 10000);
+
+    const heavy = costingFor({ type: 'ambulance', width: 2.5, weight: 4.2 });
+    assert.equal(heavy.costing, 'truck');
+    assert.equal(heavy.costing_options.truck.width, 2.5);
+    assert.equal(heavy.costing_options.truck.weight, 4.2);
+
     assert.equal(costingFor({ type: 'truck' }).costing, 'truck');
   });
 });

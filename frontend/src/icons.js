@@ -9,6 +9,7 @@ import {
   Crosshair,
   Eye,
   Flag,
+  FlaskConical,
   Fuel,
   HelpCircle,
   LifeBuoy,
@@ -56,6 +57,7 @@ const icons = {
   Crosshair,
   Eye,
   Flag,
+  FlaskConical,
   Fuel,
   HelpCircle,
   LifeBuoy,
@@ -94,6 +96,7 @@ export const drawIcons = () => createIcons({ icons });
 
 /** Swaps the icon inside a host element. */
 export function setIcon(host, name) {
+  if (!host) return;
   if (host.dataset.icon === name) return;
   host.dataset.icon = name;
   const icon = document.createElement('i');

@@ -4,8 +4,8 @@ import { logger } from '../../utils/logger.js';
 import { decodePolyline } from './geo.js';
 
 const TIMEOUT_MS = 8000;
-// Valhalla's codes for "no road near a point" and "no path between them".
-const NO_ROUTE_CODES = new Set([170, 171, 442]);
+// Valhalla's codes for "no road near a point", "no path between them", and "exclude polygon/location conflict".
+const NO_ROUTE_CODES = new Set([167, 170, 171, 442]);
 // Valhalla maneuver types that a driver sees as something other than "carry on".
 const TURNS = {
   4: 'arrive', 5: 'arrive', 6: 'arrive',
@@ -14,6 +14,15 @@ const TURNS = {
   23: 'slight_right', 24: 'slight_left', 26: 'roundabout', 27: 'roundabout',
 };
 const at = ({ latitude, longitude }) => ({ lat: latitude, lon: longitude });
+
+// Small ~30m square polygon around an obstacle so Valhalla avoids the road in both directions.
+const avoidPolygon = ({ latitude, longitude }, d = 0.00028) => [
+  [longitude - d, latitude - d],
+  [longitude + d, latitude - d],
+  [longitude + d, latitude + d],
+  [longitude - d, latitude + d],
+  [longitude - d, latitude - d],
+];
 
 async function call(action, body) {
   let response;
@@ -68,11 +77,15 @@ function parseTrip(trip) {
  */
 export async function route(points, costing, { via = [], avoid = [] } = {}) {
   const [from, to] = points;
+  const avoidSlice = avoid.slice(0, 50);
   const payload = await call('route', {
     locations: [at(from), ...via.map((p) => ({ ...at(p), type: 'through' })), at(to)],
     ...costing,
     date_time: { type: 0 }, // "now": the setting that makes live speeds apply
-    ...(avoid.length && { exclude_locations: avoid.slice(0, 50).map(at) }),
+    ...(avoidSlice.length && {
+      exclude_locations: avoidSlice.map(at),
+      exclude_polygons: avoidSlice.map(avoidPolygon),
+    }),
   });
   return parseTrip(payload.trip);
 }
@@ -81,12 +94,16 @@ export async function route(points, costing, { via = [], avoid = [] } = {}) {
  * Returns the live-speed main route plus up to `alternates` real road alternatives from Valhalla.
  * Valhalla omits `alternates` when `date_time` is present, so we fetch alternates in parallel.
  */
-export async function routeCandidates(points, costing, { avoid = [], alternates = 2 } = {}) {
+export async function routeCandidates(points, costing, { avoid = [], alternates = 3 } = {}) {
   const [from, to] = points;
+  const avoidSlice = avoid.slice(0, 50);
   const base = {
     locations: [at(from), at(to)],
     ...costing,
-    ...(avoid.length && { exclude_locations: avoid.slice(0, 50).map(at) }),
+    ...(avoidSlice.length && {
+      exclude_locations: avoidSlice.map(at),
+      exclude_polygons: avoidSlice.map(avoidPolygon),
+    }),
   };
   const [livePayload, altPayload] = await Promise.all([
     call('route', { ...base, date_time: { type: 0 } }),

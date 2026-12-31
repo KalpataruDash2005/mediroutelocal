@@ -8,6 +8,7 @@ import { createNavMap } from './navMap.js';
 import { formatMeters, measure, nextManeuver, pointAt, snap } from './navigation.js';
 import { nextThemePref, resolveTheme } from './theme.js';
 import { createVoiceController } from './voice.js';
+import { createTestCenterController } from './testCenter/index.js';
 
 const ARRIVED_KM = 0.08;
 const KEEP_CURRENT_MS = 2 * 60_000;
@@ -40,6 +41,8 @@ const save = (name, value) => {
 const PORTAL = document.querySelector('[data-portal]')?.dataset.portal || 'driver';
 const AUTH_PREFIX = PORTAL === 'admin' ? 'admin.' : 'driver.';
 const isAdminUser = (u) => u?.role === 'ORGANIZATION_ADMIN' || u?.role === 'SUPER_ADMIN';
+const isSuperAdmin = (u) => u?.role === 'SUPER_ADMIN';
+const testCenter = PORTAL === 'admin' ? createTestCenterController({ getToken: () => state.token, notify: (msg) => toast(msg) }) : null;
 const params = new URLSearchParams(window.location.search);
 
 const portalToken = () => saved(`${AUTH_PREFIX}token`) ?? (isAdminUser(saved('user')) === (PORTAL === 'admin') ? saved('token') : null);
@@ -144,10 +147,11 @@ let lastToast = '';
 function toast(message, options = {}) {
   const { type = 'info', undo } = typeof options === 'function' ? { undo: options } : options;
   if (!message) return;
-  const sig = `${type}:${message}`;
-  if (sig === lastToast && !byId('toast').classList.contains('hidden')) return;
-  lastToast = sig;
   const el = byId('toast');
+  if (!el) return;
+  const sig = `${type}:${message}`;
+  if (sig === lastToast && !el.classList.contains('hidden')) return;
+  lastToast = sig;
   el.dataset.type = type;
   text('toast-text', message);
   show('toast', true);
@@ -1079,6 +1083,11 @@ function sendPosition() {
         toast(`ETA increased by ${delayMin} min. Alternative route found.`, { type: 'info' });
       } else if (update.summary?.noAlternativeAvailable) {
         toast('Critical delay detected. No suitable alternative route found.', { type: 'warning' });
+      } else if (update.delayAlert?.askDriverObstacle) {
+        toast(update.delayAlert.message, {
+          type: 'warning',
+          undo: () => report('blocked', 'Driver confirmed obstacle due to ETA delay'),
+        });
       }
       if (state.activePanel === 'history') refreshStats();
       render();
@@ -2450,11 +2459,15 @@ function renderSuperadminShell() {
     `Online: ${onDutyCount} · On Map: ${liveOnMapCount} · Registered: ${vehicles.length} · Trips: ${activeTripsCount}`
   );
 
+  const canTest = isSuperAdmin(state.user);
+  show('btn-sa-test-tab', canTest);
+  if (state.saTab === 'test' && !canTest) state.saTab = 'tracking';
   const tab = state.saTab || 'tracking';
   for (const btn of document.querySelectorAll('[data-sa-tab]')) {
     btn.classList.toggle('is-active', btn.dataset.saTab === tab);
   }
   const isTracking = tab === 'tracking';
+  show('sa-topbar', isTracking);
   show('sa-tracking-col', isTracking);
   show('sa-subpage-panel', !isTracking);
   show('sa-maintenance-view', tab === 'maintenance');
@@ -2464,6 +2477,11 @@ function renderSuperadminShell() {
   show('sa-chat-view', tab === 'chat');
   show('sa-help-view', tab === 'help');
   show('sa-settings-view', tab === 'settings');
+  show('sa-test-view', tab === 'test' && canTest);
+  if (tab === 'test' && canTest && testCenter) {
+    const container = byId('sa-test-view');
+    if (container) testCenter.mount(container);
+  }
 
   const q = state.adminQuery.trim().toLowerCase();
   const filtered = vehicles.filter((v) => {
@@ -2932,9 +2950,15 @@ function wire() {
   });
   for (const btn of document.querySelectorAll('[data-sa-tab]')) {
     btn.addEventListener('click', () => {
+      if (btn.dataset.saTab === 'test' && !isSuperAdmin(state.user)) return;
       state.saTab = btn.dataset.saTab;
+      if (state.saTab === 'test') window.location.hash = '#test';
+      else if (window.location.hash === '#test') window.location.hash = '';
       renderSuperadminShell();
     });
+  }
+  if (PORTAL === 'admin' && window.location.hash === '#test' && isSuperAdmin(state.user)) {
+    state.saTab = 'test';
   }
   let trafficLayersOn = true;
   for (const btn of document.querySelectorAll('[data-map-layer]')) {

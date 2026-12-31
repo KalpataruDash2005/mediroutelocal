@@ -75,15 +75,16 @@ describe('eligibility', () => {
 });
 
 describe('passwords', () => {
-  it('limits new passwords to 10-72 bytes, counting bytes', () => {
-    assert.equal(isAcceptablePassword('a'.repeat(9)), false);
-    assert.equal(isAcceptablePassword('a'.repeat(72)), true);
-    assert.equal(isAcceptablePassword('a'.repeat(73)), false);
-    assert.equal(isAcceptablePassword('é'.repeat(37)), false);
+  it('limits new passwords to 8-128 bytes, counting bytes', () => {
+    assert.equal(isAcceptablePassword('a'.repeat(7)), false);
+    assert.equal(isAcceptablePassword('a'.repeat(8)), true);
+    assert.equal(isAcceptablePassword('a'.repeat(128)), true);
+    assert.equal(isAcceptablePassword('a'.repeat(129)), false);
+    assert.equal(isAcceptablePassword('é'.repeat(65)), false);
   });
-  it('uses bcrypt and never matches a truncated or unknown password', async () => {
+  it('uses scrypt and never matches a truncated, overlong, or unknown password', async () => {
     const hash = await hashPassword('a'.repeat(72));
-    assert.match(hash, /^\$2[aby]\$/);
+    assert.match(hash, /^scrypt\$[0-9a-f]+\$[0-9a-f]+$/);
     assert.equal(await verifyPassword('a'.repeat(72), hash), true);
     assert.equal(await verifyPassword(`${'a'.repeat(72)}extra`, hash), false);
     assert.equal(await verifyPassword('anything-at-all', undefined), false);
