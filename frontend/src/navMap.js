@@ -6,6 +6,7 @@ import { h } from './dom.js';
 
 const TILE_URL =
   import.meta.env.VITE_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const SAT_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const HOME = [22.3072, 73.1812]; // Vadodara: where the service operates for now
 
 const FOLLOW_ZOOM = 16;
@@ -38,7 +39,8 @@ const icon = (element, size) =>
 export function createNavMap(container, { getKey = () => '', getToken = () => '', onSelectAmbulance = null } = {}) {
   // The attribution is in the page: inside a turned map it would leave the screen.
   const map = L.map(container, { zoomControl: false, attributionControl: false }).setView(HOME, 13);
-  L.tileLayer(TILE_URL, { maxZoom: 19 }).addTo(map);
+  const osmLayer = L.tileLayer(TILE_URL, { maxZoom: 19 }).addTo(map);
+  const satLayer = L.tileLayer(SAT_URL, { maxZoom: 19 });
   const BLANK_TILE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const LiveFlowLayer = L.TileLayer.extend({
     createTile(coords, done) {
@@ -424,6 +426,27 @@ export function createNavMap(container, { getKey = () => '', getToken = () => ''
         face(null);
         map.setView(HOME, 13, { animate: true });
       }
+    },
+    setBaseLayer(kind) {
+      const isSat = kind === 'satellite';
+      if (isSat) {
+        if (map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+        if (!map.hasLayer(satLayer)) satLayer.addTo(map);
+      } else {
+        if (map.hasLayer(satLayer)) map.removeLayer(satLayer);
+        if (!map.hasLayer(osmLayer)) osmLayer.addTo(map);
+      }
+      container.classList.toggle('is-satellite', isSat);
+    },
+    setTrafficVisible(visible) {
+      if (visible) {
+        if (!map.hasLayer(liveFlowLayer)) liveFlowLayer.addTo(map);
+      } else if (map.hasLayer(liveFlowLayer)) {
+        map.removeLayer(liveFlowLayer);
+      }
+    },
+    resize() {
+      map.invalidateSize({ animate: false });
     }
   };
 }

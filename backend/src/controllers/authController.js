@@ -19,6 +19,10 @@ export async function register(req, res) {
   sendSession(res, await authService.registerTenant(req.validated.body, req.id), 201);
 }
 
+export async function registerUser(req, res) {
+  sendSession(res, await authService.registerUser(req.validated.body, req.id), 201);
+}
+
 export async function login(req, res) {
   sendSession(res, await authService.login(req.validated.body, { requestId: req.id, ip: req.ip }));
 }

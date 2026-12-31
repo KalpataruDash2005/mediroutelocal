@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>MediRoute — Emergency Navigation</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main class="mr-app drv">
+      <!-- Full-viewport interactive map (never unmounted) -->
+      <div
+        id="nav-map"
+        class="mr-map"
+        role="region"
+        aria-label="Interactive emergency navigation map"
+      ></div>
+
+      <p class="mr-credit">
+        <a href="https://leafletjs.com" target="_blank" rel="noreferrer">Leaflet</a> | &copy;
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>
+      </p>
+
+      <!-- Instagram-inspired vertical navigation rail (desktop/tablet) / bottom bar (mobile) -->
+      <nav class="mr-rail" aria-label="Primary navigation">
+        <div class="mr-rail-brand" title="MediRoute">
+          <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M25 6 Q30 29 58 38" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+            <path d="M6 25 Q29 30 38 58" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+            <path d="M41 7 Q38.5 13.5 36.2 18.8" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+            <path d="M7 41 Q13.5 38.5 18.8 36.2" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+            <path d="M57 23 Q50.5 24.8 45.2 26.4" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+            <path d="M23 57 Q24.8 50.5 26.4 45.2" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+          </svg>
+        </div>
+
+        <button type="button" class="mr-nav-btn is-active" data-nav="map" aria-label="Map" data-tooltip="Map">
+          <i data-lucide="map" aria-hidden="true"></i>
+          <span class="mr-nav-label">Map</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="search" aria-label="Search" data-tooltip="Search">
+          <i data-lucide="search" aria-hidden="true"></i>
+          <span class="mr-nav-label">Search</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="navigation" aria-label="Navigation" data-tooltip="Navigation">
+          <i data-lucide="navigation" aria-hidden="true"></i>
+          <span class="mr-nav-label">Nav</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="trips" aria-label="Live Trips" data-tooltip="Live Trips">
+          <i data-lucide="activity" aria-hidden="true"></i>
+          <span class="mr-nav-label">Trips</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="incidents" aria-label="Incidents" data-tooltip="Incidents">
+          <i data-lucide="triangle-alert" aria-hidden="true"></i>
+          <span class="mr-nav-label">Incidents</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="fuel" aria-label="Fuel" data-tooltip="Fuel Log">
+          <i data-lucide="fuel" aria-hidden="true"></i>
+          <span class="mr-nav-label">Fuel</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="maintenance" aria-label="Maintenance" data-tooltip="Maintenance">
+          <i data-lucide="wrench" aria-hidden="true"></i>
+          <span class="mr-nav-label">Service</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="chat" aria-label="Chat" data-tooltip="Chat">
+          <i data-lucide="message-square" aria-hidden="true"></i>
+          <span class="mr-nav-label">Chat</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="notifications" aria-label="Notifications" data-tooltip="Alerts">
+          <i data-lucide="bell" aria-hidden="true"></i>
+          <span class="mr-nav-label">Alerts</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="help" aria-label="Help Center" data-tooltip="Help">
+          <i data-lucide="help-circle" aria-hidden="true"></i>
+          <span class="mr-nav-label">Help</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="history" aria-label="History" data-tooltip="History">
+          <i data-lucide="clock" aria-hidden="true"></i>
+          <span class="mr-nav-label">History</span>
+        </button>
+        <button type="button" class="mr-nav-btn" data-nav="profile" aria-label="Profile" data-tooltip="Profile">
+          <i data-lucide="user" aria-hidden="true"></i>
+          <span class="mr-nav-label">Profile</span>
+        </button>
+      </nav>
+
+      <!-- Minimal Top Status Bar -->
+      <header class="mr-topbar">
+        <div class="mr-pill mr-status-pill">
+          <button id="btn-mode-toggle" type="button" class="mr-mode-chip" aria-label="Switch interface mode">
+            <span id="mode-label">Driver</span>
+          </button>
+          <span class="mr-stat">
+            <i data-lucide="map-pin" aria-hidden="true"></i>
+            <span id="gps-state" class="mr-stat-text">GPS off</span>
+          </span>
+          <span class="mr-stat" role="status">
+            <span id="net-icon"></span>
+            <span id="net-state" class="mr-stat-text">Online</span>
+          </span>
+        </div>
+
+        <div class="mr-top-actions">
+          <button id="btn-vehicle-enable" type="button" class="mr-pill mr-action-pill" aria-label="Enable vehicle logbook">
+            <span id="vehicle-enable-dot" class="mr-fleet-dot"></span>
+            <span id="vehicle-enable-label">Enable</span>
+          </button>
+          <button id="btn-gps-quick" type="button" class="mr-pill mr-action-pill" aria-label="Toggle GPS">
+            <span id="gps-quick-icon"></span>
+            <span id="gps-quick-label">Start GPS</span>
+          </button>
+          <button id="btn-theme" type="button" class="mr-round" aria-label="Switch map theme" title="Theme: Auto">
+            <span id="theme-icon"></span>
+          </button>
+          <button id="btn-voice" type="button" class="mr-round" aria-label="Toggle voice mute">
+            <span id="voice-icon"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Distraction-Free Active Driver Navigation HUD (Image 2 style, shown ONLY during active trip) -->
+      <section id="active-hud" class="mr-nav-hud hidden" aria-label="Active navigation">
+        <div class="mr-nav-top-row">
+          <div class="mr-nav-turn-box">
+            <div class="mr-nav-turn-main">
+              <span id="hud-turn-icon" class="mr-turn-icon mr-turn-icon-lg"></span>
+              <div class="min-w-0">
+                <p class="mr-nav-turn-dist" id="hud-turn-distance">—</p>
+                <p class="mr-nav-turn-street" id="hud-turn-street">Follow route</p>
+              </div>
+            </div>
+            <p id="hud-then-next" class="mr-nav-then hidden"></p>
+          </div>
+
+          <div class="mr-nav-speed-box">
+            <div class="mr-speed-badge">
+              <strong id="hud-speed">0</strong>
+              <span>km/h</span>
+            </div>
+            <div class="mr-eta-meta">
+              <strong id="hud-eta">—</strong>
+              <span id="hud-dist">—</span>
+            </div>
+            <button id="btn-hud-voice" type="button" class="mr-round mr-round-sm" aria-label="Toggle voice mute">
+              <span id="hud-voice-icon"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="mr-nav-banners">
+          <div id="offer" class="mr-offer hidden" role="alert">
+            <p id="offer-text"></p>
+            <div class="mr-offer-actions">
+              <button id="offer-accept" type="button" class="mr-btn-primary mr-btn-sm">Take it</button>
+              <button id="offer-keep" type="button" class="mr-btn-ghost mr-btn-sm">Keep current</button>
+            </div>
+          </div>
+          <div id="warning" class="mr-alert hidden" role="alert"></div>
+        </div>
+
+        <div class="mr-nav-bottom-bar">
+          <span id="hud-opt" class="mr-hud-opt-pill"></span>
+          <div class="mr-nav-quick-btns">
+            <button id="btn-hud-report" type="button" class="mr-btn-outline mr-btn-sm" aria-label="Report road obstacle">
+              <i data-lucide="triangle-alert" class="mr-red" aria-hidden="true"></i>
+              <span>Obstacle</span>
+            </button>
+            <button id="btn-hud-end" type="button" class="mr-btn-danger mr-btn-sm" aria-label="End trip">
+              <i data-lucide="square" aria-hidden="true"></i>
+              <span>End Trip</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Superadmin Fleet Command Center (3-column B&W LoadSwift layout) -->
+      <section id="superadmin-shell" class="mr-admin-shell hidden" aria-label="Superadmin Fleet Control Room">
+        <aside class="mr-sa-sidebar" aria-label="Superadmin navigation">
+          <div class="mr-sa-brand">
+            <span class="mr-sa-brand-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <path d="M25 6 Q30 29 58 38" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M6 25 Q29 30 38 58" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M41 7 Q38.5 13.5 36.2 18.8" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M7 41 Q13.5 38.5 18.8 36.2" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M57 23 Q50.5 24.8 45.2 26.4" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+                <path d="M23 57 Q24.8 50.5 26.4 45.2" stroke="currentColor" stroke-width="6.2" stroke-linecap="butt"></path>
+              </svg>
+            </span>
+            <div>
+              <strong>MediRoute</strong>
+              <small>Fleet Control</small>
+            </div>
+          </div>
+          <nav class="mr-sa-nav">
+            <button type="button" class="mr-sa-nav-btn is-active" data-sa-tab="tracking">
+              <i data-lucide="map-pin" aria-hidden="true"></i>
+              <span>Tracking</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="maintenance">
+              <i data-lucide="wrench" aria-hidden="true"></i>
+              <span>Maintenance</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="fuel">
+              <i data-lucide="fuel" aria-hidden="true"></i>
+              <span>Fuel</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="vehicles">
+              <i data-lucide="users" aria-hidden="true"></i>
+              <span>Captains</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="notifications">
+              <i data-lucide="bell" aria-hidden="true"></i>
+              <span>Notification</span>
+              <span id="sa-notif-badge" class="mr-sa-badge">0</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="chat">
+              <i data-lucide="message-square" aria-hidden="true"></i>
+              <span>Chat</span>
+              <span id="sa-chat-badge" class="mr-sa-badge">0</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="help">
+              <i data-lucide="help-circle" aria-hidden="true"></i>
+              <span>Help center</span>
+            </button>
+            <button type="button" class="mr-sa-nav-btn" data-sa-tab="settings">
+              <i data-lucide="settings" aria-hidden="true"></i>
+              <span>Settings</span>
+            </button>
+          </nav>
+          <div class="mr-sa-user-foot">
+            <span class="mr-sa-avatar-sm">MO</span>
+            <div class="mr-sa-user-meta">
+              <strong>MediRoute Owner</strong>
+              <small>Superadmin</small>
+            </div>
+            <button id="btn-admin-signout" type="button" class="mr-sa-logout" aria-label="Log Out" title="Log Out">
+              <i data-lucide="log-out" aria-hidden="true"></i>
+            </button>
+          </div>
+        </aside>
+
+        <aside id="sa-tracking-col" class="mr-sa-list-col" aria-label="Registered Vehicles">
+          <div class="mr-sa-list-head">
+            <h1>Tracking vehicles</h1>
+            <span id="admin-fleet-pill" class="mr-sa-pill">Drivers: 0 · Live: 0</span>
+          </div>
+          <label class="mr-search-box">
+            <i data-lucide="search" aria-hidden="true"></i>
+            <span class="sr-only">Search registered vehicles</span>
+            <input id="admin-search-input" type="search" placeholder="Search vehicle, driver, phone..." autocomplete="off" />
+          </label>
+          <div class="mr-sa-tabs" role="group" aria-label="Filter fleet status">
+            <button type="button" class="mr-sa-tab-btn is-active" data-admin-status="all">All Vehicles</button>
+            <button type="button" class="mr-sa-tab-btn" data-admin-status="active">On Duty (Live)</button>
+          </div>
+          <ul id="admin-fleet-list" class="mr-sa-cards mr-admin-scroll"></ul>
+          <div class="mr-sa-list-foot">
+            <button id="btn-admin-refresh" type="button" class="mr-sa-add-btn">↻ Refresh Live Fleet</button>
+          </div>
+        </aside>
+
+        <div class="mr-sa-topbar" aria-label="Map layers and tools">
+          <button type="button" class="mr-sa-map-pill is-active" data-map-layer="map">Map</button>
+          <button type="button" class="mr-sa-map-pill" data-map-layer="satellite">Satellite</button>
+          <button type="button" class="mr-sa-map-pill is-active" data-map-layer="layers">Layers</button>
+          <span class="mr-sa-pill-sep" aria-hidden="true"></span>
+          <button id="btn-admin-theme" type="button" class="mr-sa-map-pill">Theme</button>
+          <button id="btn-admin-driver" type="button" class="mr-sa-map-pill">Driver View</button>
+        </div>
+
+        <section id="admin-float-card" class="mr-sa-float-card hidden" aria-label="Selected vehicle live GPS">
+          <div id="admin-float-body" class="mr-sa-float-body"></div>
+        </section>
+
+        <section id="sa-subpage-panel" class="mr-sa-subpage hidden" aria-label="Superadmin section">
+          <div id="sa-maintenance-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Fleet Maintenance Records</h2>
+              <p class="mr-note">Service history, repairs, and readiness across all Captain vehicles.</p>
+            </div>
+            <div id="sa-maint-list" class="mr-sa-table-wrap"></div>
+          </div>
+          <div id="sa-fuel-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Fleet Fuel &amp; Usage Records</h2>
+              <p class="mr-note">Fuel entries, liters, cost, and efficiency logged by Captains.</p>
+            </div>
+            <div id="admin-kpi-grid" class="mr-sa-kpi-grid"></div>
+            <div id="sa-fuel-list" class="mr-sa-table-wrap" style="margin-top:16px"></div>
+          </div>
+          <div id="sa-vehicles-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Captains &amp; Vehicles</h2>
+              <p class="mr-note">Manage registered Captains, assigned vehicles, trips, distance, and fuel efficiency.</p>
+            </div>
+            <div id="admin-vehicles-table" class="mr-sa-table-wrap"></div>
+          </div>
+          <div id="sa-notifications-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Notifications &amp; Alerts</h2>
+              <p class="mr-note">Live dispatch, road closure, fuel, and maintenance updates.</p>
+            </div>
+            <ul id="sa-notif-list" class="mr-list"></ul>
+          </div>
+          <div id="sa-chat-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Captain Chat</h2>
+              <p class="mr-note">Direct two-way messaging between Superadmin and on-duty Captains.</p>
+            </div>
+            <div id="sa-chat-thread" class="mr-chat-thread"></div>
+            <form id="sa-chat-form" class="mr-chat-form">
+              <input id="sa-chat-input" type="text" placeholder="Message Captains..." autocomplete="off" required />
+              <button type="submit" class="mr-btn-primary">Send</button>
+            </form>
+          </div>
+          <div id="sa-help-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Help Center</h2>
+              <p class="mr-note">Superadmin Fleet Control &amp; Captain coordination guide.</p>
+            </div>
+            <div class="mr-help-grid">
+              <article class="mr-help-card"><h3>Live Fleet Tracking</h3><p>Select any Captain card in Tracking to view live GPS coordinates, speed, and active route on the right map.</p></article>
+              <article class="mr-help-card"><h3>Captain Coordination</h3><p>Use Captain Chat to send priority dispatch instructions or respond to road obstacle alerts.</p></article>
+              <article class="mr-help-card"><h3>Fuel &amp; Maintenance</h3><p>Every fuel refill and maintenance log submitted by a Captain syncs here for fleet usage tracking.</p></article>
+            </div>
+          </div>
+          <div id="sa-settings-view" class="hidden">
+            <div class="mr-sa-subhead">
+              <h2>Settings</h2>
+            </div>
+            <div class="mr-sa-settings-card">
+              <p class="mr-note">Switch Black &amp; White Light/Dark theme or open the Captain Driver workspace.</p>
+              <div class="mr-row-actions">
+                <button id="btn-sa-theme-toggle" type="button" class="mr-btn-primary">Cycle Theme (Auto / Light / Dark)</button>
+                <button id="btn-sa-to-driver" type="button" class="mr-btn-outline">Open Driver View</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- Tracked Trip Card (only for ?track=<token>) -->
+      <section id="track-card" class="mr-panel is-open hidden" aria-label="Live ambulance tracking">
+        <div class="mr-panel-head">
+          <div>
+            <h2>Ambulance Tracking</h2>
+            <span id="track-status" class="mr-badge"></span>
+          </div>
+        </div>
+        <div class="mr-panel-body">
+          <p id="track-figures" class="mr-figures"></p>
+          <p id="track-updated" class="mr-note"></p>
+          <ol id="track-timeline" class="mr-timeline"></ol>
+          <div class="mr-emergency-card">
+            <strong>Emergency Information</strong>
+            <p id="track-emergency-dest" class="mr-note"></p>
+            <div class="mr-row-actions">
+              <a class="mr-sos-link" href="tel:108">Call 108</a>
+              <a class="mr-sos-link" href="tel:112">Call 112</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Independent Panels (all closed on initial load) -->
+      <section id="panel-search" class="mr-panel" aria-label="Search">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2 id="search-panel-title">Search Hospitals</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close search panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="driver-search-view">
+            <button id="btn-emergency-nav" type="button" class="mr-emergency-btn">
+              <i data-lucide="siren" aria-hidden="true"></i>
+              <span>One-Tap Nearest Hospital</span>
+            </button>
+            <label class="mr-search-box">
+              <i data-lucide="search" aria-hidden="true"></i>
+              <span class="sr-only">Search hospitals</span>
+              <input id="search" type="search" placeholder="Search hospitals by name or area" autocomplete="off" />
+            </label>
+            <p id="finder-note" class="mr-note" role="status"></p>
+            <ul id="hospitals" class="mr-list"></ul>
+          </div>
+
+          <div id="control-search-view" class="hidden">
+            <label class="mr-search-box">
+              <i data-lucide="search" aria-hidden="true"></i>
+              <span class="sr-only">Search ambulances and trips</span>
+              <input id="control-search-input" type="search" placeholder="Filter by trip ID, vehicle, coordinates" autocomplete="off" />
+            </label>
+            <div class="mr-chip-row" role="group" aria-label="Filter by fleet status">
+              <button type="button" class="mr-chip is-active" data-status-filter="all">All</button>
+              <button type="button" class="mr-chip" data-status-filter="active">Active</button>
+              <button type="button" class="mr-chip" data-status-filter="idle">Idle</button>
+              <button type="button" class="mr-chip" data-status-filter="offline">Offline</button>
+              <button type="button" class="mr-chip" data-status-filter="completed">Completed</button>
+              <button type="button" class="mr-chip" data-status-filter="gps_unavailable">GPS Unavail</button>
+              <button type="button" class="mr-chip" data-status-filter="deviation">Deviation</button>
+              <button type="button" class="mr-chip" data-status-filter="incident">Incident</button>
+            </div>
+            <div class="mr-chip-row" role="group" aria-label="Filter by ETA severity">
+              <button type="button" class="mr-chip is-active" data-severity-filter="all">All Severity</button>
+              <button type="button" class="mr-chip" data-severity-filter="normal">Normal</button>
+              <button type="button" class="mr-chip" data-severity-filter="warning">Warning</button>
+              <button type="button" class="mr-chip" data-severity-filter="critical">Critical</button>
+              <button type="button" class="mr-chip" data-severity-filter="emergency">Emergency</button>
+            </div>
+            <p id="control-search-note" class="mr-note" role="status"></p>
+            <ul id="control-search-results" class="mr-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-navigation" class="mr-panel" aria-label="Navigation Details">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2 id="nav-panel-title">Navigation</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close navigation panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="driver-nav-view">
+            <div id="nav-empty" class="mr-empty">
+              <p>No active route. Search for a hospital or tap Nearest Hospital to start navigation.</p>
+              <button type="button" class="mr-btn-primary" id="btn-open-search-from-nav">Search Hospitals</button>
+            </div>
+            <div id="nav-active" class="hidden">
+              <div class="mr-turn-card">
+                <span id="turn-icon" class="mr-turn-icon"></span>
+                <div class="min-w-0 flex-1">
+                  <p class="mr-turn-title">
+                    <span id="turn-title"></span>
+                    <span id="turn-distance" class="mr-turn-distance"></span>
+                  </p>
+                  <p id="turn-street" class="mr-turn-street"></p>
+                </div>
+              </div>
+              <div class="mr-dest-card">
+                <p class="mr-dest-name" id="destination-name"></p>
+                <div class="mr-metrics-grid">
+                  <div><span>Distance</span><strong id="nav-distance">—</strong></div>
+                  <div><span>ETA</span><strong id="nav-eta">—</strong></div>
+                  <div><span>Speed</span><strong id="nav-speed">—</strong></div>
+                  <div><span>Reroutes</span><strong id="nav-reroutes">0</strong></div>
+                  <div><span>Fuel / Cost</span><strong id="nav-fuel">—</strong></div>
+                  <div><span>CO₂ / Turns</span><strong id="nav-co2">—</strong></div>
+                </div>
+                <p id="nav-opt-note" class="mr-note"></p>
+                <p id="traffic-note" class="mr-note"></p>
+              </div>
+              <div class="mr-row-actions">
+                <button id="btn-gps" type="button" class="mr-btn-primary">
+                  <span id="gps-icon"></span><span id="gps-label">Start GPS</span>
+                </button>
+                <button id="btn-end" type="button" class="mr-btn-danger">
+                  <i data-lucide="square" aria-hidden="true"></i><span>End Trip</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="mr-section-block">
+              <h3>Voice Guidance</h3>
+              <p id="voice-status-text" class="mr-note">Checking speech synthesis…</p>
+              <div class="mr-row-actions">
+                <button id="btn-voice-enable" type="button" class="mr-btn-outline">Voice: Off</button>
+                <button id="btn-voice-mute" type="button" class="mr-btn-outline">Unmuted</button>
+                <button id="btn-voice-test" type="button" class="mr-btn-outline">Test</button>
+              </div>
+              <label class="mr-field">
+                <span>Language</span>
+                <select id="voice-lang"></select>
+              </label>
+            </div>
+          </div>
+
+          <div id="control-nav-view" class="hidden">
+            <div id="control-nav-empty" class="mr-empty">
+              <p>Select an ambulance marker on the map or from Live Trips to inspect its route and ETA.</p>
+            </div>
+            <div id="control-nav-details" class="hidden">
+              <dl id="control-selected-dl" class="mr-dl"></dl>
+              <form id="control-fuel-form" class="mr-section-block mr-fuel-config">
+                <h3>Vehicle Fuel Configuration</h3>
+                <p class="mr-note">Estimated Fuel = Distance Travelled (km) × Consumption (L/100km) / 100. No live fuel tank telemetry.</p>
+                <div class="mr-row-actions">
+                  <label class="mr-field" style="flex:1">
+                    <span>Consumption (L/100km)</span>
+                    <input id="control-fuel-rate" type="number" min="1" max="100" step="0.1" required />
+                  </label>
+                  <button type="submit" class="mr-btn-primary">Save</button>
+                </div>
+              </form>
+              <div class="mr-row-actions">
+                <button id="btn-control-focus" type="button" class="mr-btn-primary">Focus on Map</button>
+                <button id="btn-control-clear" type="button" class="mr-btn-outline">Clear Selection</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-trips" class="mr-panel" aria-label="Live Trips">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2 id="trips-panel-title">Live Trip</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close trips panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="driver-trips-view">
+            <div id="driver-trip-empty" class="mr-empty">
+              <p>No active trip in progress.</p>
+            </div>
+            <div id="driver-trip-active" class="hidden">
+              <div class="mr-row-actions mr-mb-3">
+                <button id="btn-share" type="button" class="mr-btn-primary">Share Live Link</button>
+              </div>
+              <dl id="trip-details-list" class="mr-dl"></dl>
+            </div>
+          </div>
+
+          <div id="control-trips-view" class="hidden">
+            <div class="mr-panel-subhead">
+              <span id="control-fleet-summary" class="mr-note">Loading fleet…</span>
+              <button id="btn-control-refresh" type="button" class="mr-btn-ghost mr-btn-sm">Refresh</button>
+            </div>
+            <ul id="control-fleet-list" class="mr-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-incidents" class="mr-panel" aria-label="Incidents">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Incidents &amp; Road Blocks</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close incidents panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="driver-incident-form-wrap" class="mr-section-block">
+            <h3>Report at Current GPS</h3>
+            <p class="mr-note">Tap a quick type or add details. Expires in 1 hour.</p>
+            <div class="mr-quick-reports">
+              <button type="button" class="mr-quick-btn" data-report-type="road_blocked">Road blocked</button>
+              <button type="button" class="mr-quick-btn" data-report-type="accident">Accident</button>
+              <button type="button" class="mr-quick-btn" data-report-type="flooded">Flooded</button>
+            </div>
+            <form id="report-form" class="mr-form">
+              <label class="mr-field">
+                <span>Type</span>
+                <select id="report-type" name="type">
+                  <option value="road_blocked">Road blocked</option>
+                  <option value="accident">Accident</option>
+                  <option value="flooded">Flooded</option>
+                </select>
+              </label>
+              <label class="mr-field">
+                <span>Details (optional)</span>
+                <input
+                  id="report-description"
+                  name="description"
+                  type="text"
+                  maxlength="200"
+                  placeholder="Landmark or lane details"
+                />
+              </label>
+              <button id="btn-report-submit" type="submit" class="mr-btn-primary">Submit Report</button>
+            </form>
+          </div>
+
+          <div class="mr-section-block">
+            <h3>Active Reports &amp; Traffic Incidents</h3>
+            <p id="incidents-note" class="mr-note"></p>
+            <div id="incident-detail-card" class="mr-dest-card hidden"></div>
+            <ul id="incidents-list" class="mr-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-history" class="mr-panel" aria-label="Trip History and Analytics">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Operational History</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close history panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <p id="stats-status" class="mr-note" role="status"></p>
+          <div id="stats-active" class="mr-active-banner hidden"></div>
+          <div id="stats-grid" class="mr-stats-grid"></div>
+          <div id="stats-chart" class="mr-chart hidden"></div>
+          <div id="stats-recent" class="mr-recent hidden"></div>
+          <div id="stats-trip-detail" class="mr-dest-card hidden"></div>
+        </div>
+      </section>
+
+      <section id="panel-profile" class="mr-panel" aria-label="Profile and Settings">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Profile &amp; Settings</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close profile panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="auth-signed-in" class="mr-section-block hidden">
+            <h3>Signed-In Account</h3>
+            <dl id="auth-user-dl" class="mr-dl"></dl>
+            <div class="mr-row-actions">
+              <button id="btn-sign-out" type="button" class="mr-btn-danger">Sign Out</button>
+            </div>
+          </div>
+
+          <div class="mr-section-block">
+            <h3>Driver &amp; Vehicle Logbook</h3>
+            <p id="driver-vehicle-status" class="mr-note">Not logged in. Register your vehicle to get a Vehicle ID and enable tracking.</p>
+            <div class="mr-row-actions">
+              <button id="btn-open-driver-modal" type="button" class="mr-btn-primary">Driver / Register Vehicle</button>
+              <button id="btn-driver-logout" type="button" class="mr-btn-outline hidden">Sign Out Driver</button>
+            </div>
+          </div>
+
+          <div class="mr-section-block">
+            <h3>Superadmin Access</h3>
+            <p id="role-status-text" class="mr-note">Signed in as Driver. Use the home page to log in as Superadmin.</p>
+            <div class="mr-row-actions">
+              <button id="btn-go-admin" type="button" class="mr-btn-primary hidden">Open Control Room</button>
+              <button id="btn-admin-logout" type="button" class="mr-btn-danger hidden">Logout</button>
+            </div>
+          </div>
+
+          <div class="mr-section-block">
+            <h3>Map &amp; Interface Theme</h3>
+            <p id="theme-status-text" class="mr-note">Auto switches to Dark mode at night (7 PM – 6 AM).</p>
+            <div class="mr-segmented mr-segmented-3" role="group" aria-label="Color theme">
+              <button type="button" class="mr-seg-btn is-active" data-set-theme="auto">Auto</button>
+              <button type="button" class="mr-seg-btn" data-set-theme="light">Light</button>
+              <button type="button" class="mr-seg-btn" data-set-theme="dark">Dark</button>
+            </div>
+          </div>
+
+          <div class="mr-section-block">
+            <h3>Diagnostics &amp; GPS</h3>
+            <dl id="profile-health-dl" class="mr-dl"></dl>
+          </div>
+
+          <div class="mr-section-block">
+            <h3>Accessibility</h3>
+            <div class="mr-row-actions">
+              <button id="btn-a11y" type="button" class="mr-btn-outline">High Contrast: Off</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-fuel" class="mr-panel" aria-label="Captain Fuel Log">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Fuel Log &amp; Usage</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close fuel panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="drv-fuel-summary" class="mr-stats-grid"></div>
+          <div class="mr-section-block">
+            <h3>Add Fuel Entry</h3>
+            <form id="drv-fuel-form" class="mr-form">
+              <label class="mr-field"><span>Fuel Liters (L)</span><input id="drv-fuel-liters" type="number" step="0.1" min="0.5" placeholder="e.g. 24.5" required /></label>
+              <label class="mr-field"><span>Cost (₹)</span><input id="drv-fuel-cost" type="number" step="1" min="1" placeholder="e.g. 2350" required /></label>
+              <label class="mr-field"><span>Odometer (km)</span><input id="drv-fuel-odo" type="number" step="1" min="0" placeholder="e.g. 42180" required /></label>
+              <button type="submit" class="mr-btn-primary">Save Fuel Record</button>
+            </form>
+          </div>
+          <div class="mr-section-block">
+            <h3>Recent Refills</h3>
+            <ul id="drv-fuel-list" class="mr-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-maintenance" class="mr-panel" aria-label="Captain Maintenance Log">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Vehicle Maintenance</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close maintenance panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div class="mr-section-block">
+            <h3>Log Service / Repair</h3>
+            <form id="drv-maint-form" class="mr-form">
+              <label class="mr-field"><span>Service Type</span>
+                <select id="drv-maint-type">
+                  <option value="Routine Service">Routine Service</option>
+                  <option value="Oil & Filter">Oil &amp; Filter</option>
+                  <option value="Tires & Brakes">Tires &amp; Brakes</option>
+                  <option value="Oxygen & Medical Gear">Oxygen &amp; Medical Gear</option>
+                  <option value="Battery / Electrical">Battery / Electrical</option>
+                </select>
+              </label>
+              <label class="mr-field"><span>Cost (₹)</span><input id="drv-maint-cost" type="number" step="1" min="0" placeholder="e.g. 1800" required /></label>
+              <label class="mr-field"><span>Odometer (km)</span><input id="drv-maint-odo" type="number" step="1" min="0" placeholder="e.g. 42180" required /></label>
+              <label class="mr-field"><span>Notes</span><input id="drv-maint-notes" type="text" maxlength="160" placeholder="Changed brake pads / checked siren" /></label>
+              <button type="submit" class="mr-btn-primary">Save Maintenance Record</button>
+            </form>
+          </div>
+          <div class="mr-section-block">
+            <h3>Maintenance History</h3>
+            <ul id="drv-maint-list" class="mr-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-chat" class="mr-panel" aria-label="Captain Chat">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Dispatch Chat</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close chat panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div id="drv-chat-thread" class="mr-chat-thread"></div>
+          <form id="drv-chat-form" class="mr-chat-form">
+            <input id="drv-chat-input" type="text" placeholder="Message Superadmin / Dispatch..." autocomplete="off" required />
+            <button type="submit" class="mr-btn-primary">Send</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="panel-notifications" class="mr-panel" aria-label="Captain Notifications">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Notifications</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close notifications panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <ul id="drv-notif-list" class="mr-list"></ul>
+        </div>
+      </section>
+
+      <section id="panel-help" class="mr-panel" aria-label="Captain Help Center">
+        <div class="mr-sheet-handle" aria-hidden="true"></div>
+        <div class="mr-panel-head">
+          <h2>Help Center</h2>
+          <button type="button" class="mr-close-btn" data-close-panel aria-label="Close help panel">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="mr-panel-body">
+          <div class="mr-section-block"><h3>Emergency GPS Routing</h3><p class="mr-note">Tap Search → One-Tap Nearest Hospital to start turn-by-turn Valhalla routing with automatic closure detours.</p></div>
+          <div class="mr-section-block"><h3>Fuel &amp; Maintenance Tracking</h3><p class="mr-note">Log every refill and service check in Fuel and Service tabs to track your vehicle efficiency and readiness.</p></div>
+          <div class="mr-section-block"><h3>Contact Superadmin</h3><p class="mr-note">Use Dispatch Chat to message Fleet Control in real time.</p></div>
+        </div>
+      </section>
+
+      <!-- Toast Notifications -->
+      <p id="toast" class="mr-toast hidden" role="status">
+        <span id="toast-text"></span>
+        <button id="toast-undo" type="button" class="hidden">Undo</button>
+      </p>
+
+      <!-- Map Zoom & Recentre Controls -->
+      <div class="mr-map-controls" role="group" aria-label="Map controls">
+        <button id="btn-zoom-in" type="button" class="mr-round" aria-label="Zoom in">
+          <i data-lucide="plus" aria-hidden="true"></i>
+        </button>
+        <button id="btn-zoom-out" type="button" class="mr-round" aria-label="Zoom out">
+          <i data-lucide="minus" aria-hidden="true"></i>
+        </button>
+        <button id="btn-follow" type="button" class="mr-round" aria-label="Recentre map">
+          <i data-lucide="crosshair" aria-hidden="true"></i>
+        </button>
+      </div>
+    </main>
+
+    <!-- Modals -->
+    <dialog id="driver-modal" class="drv-dialog" aria-labelledby="driver-modal-title">
+      <div class="drv-dialog-head">
+        <h2 id="driver-modal-title">Driver &amp; Vehicle Logbook</h2>
+        <button id="driver-modal-close" type="button" class="mr-btn-ghost mr-btn-sm">Close</button>
+      </div>
+
+      <div id="driver-auth-section">
+        <div class="mr-segmented mr-mb-3" role="group" aria-label="Driver auth mode">
+          <button type="button" class="mr-seg-btn is-active" data-drv-auth="login">Driver Login</button>
+          <button type="button" class="mr-seg-btn" data-drv-auth="register">Register Driver</button>
+        </div>
+        <form id="driver-auth-form" class="mr-form">
+          <label id="drv-name-field" class="mr-field hidden">
+            <span>Full Name</span>
+            <input id="drv-name" type="text" placeholder="Driver Name" autocomplete="name" />
+          </label>
+          <label id="drv-email-field" class="mr-field hidden">
+            <span>Email ID</span>
+            <input id="drv-email" type="email" placeholder="driver@example.com" autocomplete="email" />
+          </label>
+          <label class="mr-field">
+            <span>Phone / Driver ID</span>
+            <input id="drv-phone" type="text" required placeholder="e.g. 9876543210" autocomplete="username" />
+          </label>
+          <label class="mr-field">
+            <span>Password</span>
+            <input id="drv-password" type="password" required minlength="4" autocomplete="current-password" />
+          </label>
+          <p id="driver-auth-error" class="mr-red hidden" role="alert"></p>
+          <button id="driver-auth-submit" type="submit" class="drv-primary">Login</button>
+        </form>
+      </div>
+
+      <div id="vehicle-section" class="hidden">
+        <p id="driver-signed-banner" class="mr-note mr-mb-3"></p>
+        <div id="driver-vehicle-list-wrap" class="mr-mb-3">
+          <h3 class="mr-note">Your Registered Vehicles</h3>
+          <ul id="driver-vehicle-list" class="mr-list mr-mt-2"></ul>
+        </div>
+        <form id="vehicle-register-form" class="mr-form">
+          <label class="mr-field">
+            <span>Vehicle Plate / Call Sign</span>
+            <input id="veh-callsign" type="text" required placeholder="e.g. GJ-06-AMB-108" />
+          </label>
+          <label class="mr-field">
+            <span>Vehicle Type</span>
+            <select id="veh-type">
+              <option value="ambulance">Ambulance</option>
+              <option value="two_wheeler">Two-Wheeler / Bike</option>
+              <option value="car">Car / Van</option>
+              <option value="truck">Truck / Cargo</option>
+              <option value="bus">Bus</option>
+            </select>
+          </label>
+          <p id="vehicle-reg-error" class="mr-red hidden" role="alert"></p>
+          <button type="submit" class="drv-primary">Register Vehicle &amp; Get ID</button>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="confirm-dialog" class="drv-dialog" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title">Confirm</h2>
+        <p id="confirm-message"></p>
+        <div class="drv-dialog-actions">
+          <button value="cancel" class="mr-btn-outline">Cancel</button>
+          <button id="confirm-ok" value="ok" class="drv-primary">Confirm</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

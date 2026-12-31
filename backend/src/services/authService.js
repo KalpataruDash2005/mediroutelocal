@@ -7,6 +7,7 @@ import { AppError, conflict, forbidden, invalid, notFound, unauthenticated } fro
 import { logger } from '../utils/logger.js';
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import { hashToken, randomToken, signAccessToken, verifyAccessToken } from '../utils/tokens.js';
+import { hashKey, newKey } from './nav/keys.js';
 import { record } from './auditService.js';
 
 export const refreshTtlMs = env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -90,10 +91,103 @@ export async function registerTenant(input, requestId) {
   }
 }
 
+async function ensureNavClientId(db) {
+  const existing = await db.query(
+    'SELECT id FROM nav_clients WHERE active AND NOT simulated ORDER BY created_at ASC LIMIT 1',
+  );
+  if (existing.rows[0]) return existing.rows[0].id;
+  const created = await db.query(
+    `INSERT INTO nav_clients (name, key_hash, role) VALUES ('MediRoute GPS Client', $1, 'driver') RETURNING id`,
+    [hashKey(newKey())],
+  );
+  return created.rows[0].id;
+}
+
+export async function registerUser(input, requestId) {
+  if (input.role && input.role !== 'DRIVER') {
+    throw forbidden('Superadmin accounts cannot be self-registered. Sign in with an existing Superadmin account.');
+  }
+  const passwordHash = await hashPassword(input.password);
+  try {
+    return await withTransaction(async (db) => {
+      const navClientId = await ensureNavClientId(db);
+      let tenant;
+      if (input.role === 'SUPER_ADMIN') {
+        const orgName = input.organizationName?.trim() || `${input.fullName}'s Fleet`;
+        const res = await db.query(
+          `INSERT INTO tenants (name, type, region, nav_client_id) VALUES ($1, 'ambulance_operator', 'India', $2) RETURNING *`,
+          [orgName, navClientId],
+        );
+        tenant = res.rows[0];
+      } else {
+        const existingTenant = await db.query(
+          `SELECT * FROM tenants WHERE status = 'active' ORDER BY (nav_client_id IS NOT NULL) DESC, created_at ASC LIMIT 1`,
+        );
+        if (existingTenant.rows[0]) {
+          tenant = existingTenant.rows[0];
+          if (!tenant.nav_client_id) {
+            await db.query('UPDATE tenants SET nav_client_id = $2 WHERE id = $1', [tenant.id, navClientId]);
+          }
+        } else {
+          const res = await db.query(
+            `INSERT INTO tenants (name, type, region, nav_client_id) VALUES ('MediRoute Public Fleet', 'ambulance_operator', 'India', $1) RETURNING *`,
+            [navClientId],
+          );
+          tenant = res.rows[0];
+        }
+      }
+
+      let user = await users.createUser(
+        {
+          tenantId: tenant.id,
+          email: input.email,
+          fullName: input.fullName,
+          passwordHash,
+          role: input.role,
+          status: 'active',
+        },
+        db,
+      );
+
+      if (input.role === 'DRIVER' && input.vehicleCallSign?.trim()) {
+        const callSign = input.vehicleCallSign.trim().toUpperCase();
+        const ambRes = await db.query(
+          `INSERT INTO ambulances (tenant_id, call_sign, display_name, vehicle_type, status, assigned_driver_id)
+           VALUES ($1, $2, $2, 'ambulance', 'available', $3)
+           ON CONFLICT (tenant_id, call_sign) DO UPDATE SET assigned_driver_id = EXCLUDED.assigned_driver_id
+           RETURNING id`,
+          [tenant.id, callSign, user.id],
+        );
+        user = await users.updateUser(tenant.id, user.id, { ambulanceId: ambRes.rows[0].id }, db);
+      }
+
+      await record(
+        actorOf(user, requestId),
+        'user.registered',
+        { targetType: 'user', targetId: user.id, details: { role: user.role } },
+        db,
+      );
+      return startSession(user, db);
+    });
+  } catch (error) {
+    if (error.code === '23505') throw conflict('An account with this email already exists.');
+    throw error;
+  }
+}
+
+function roleMatches(actualRole, requestedRole) {
+  if (!requestedRole) return true;
+  if (requestedRole === 'DRIVER') return actualRole === 'DRIVER' || actualRole === 'ambulance_operator';
+  if (requestedRole === 'SUPER_ADMIN') {
+    return actualRole === 'SUPER_ADMIN' || actualRole === 'ORGANIZATION_ADMIN' || actualRole === 'tenant_admin';
+  }
+  return actualRole === requestedRole;
+}
+
 const badCredentials = () => unauthenticated('Invalid email or password.');
 const lockedOut = () => new AppError('RATE_LIMITED', 'Too many failed sign-in attempts. Try again later.');
 
-export async function login({ email, password }, { requestId, ip }) {
+export async function login({ email, password, role }, { requestId, ip }) {
   if ((await loginFailures.getLoginFailures(email)) >= LOGIN_MAX_FAILURES) throw lockedOut();
   // Reserve the attempt before comparing, so parallel guesses cannot exceed the threshold.
   const attempts = await loginFailures.recordLoginFailure(email);
@@ -113,6 +207,14 @@ export async function login({ email, password }, { requestId, ip }) {
       logger.warn('failed login for unknown account', { requestId, ip });
     }
     throw badCredentials();
+  }
+  if (!roleMatches(user.role, role)) {
+    await record(actorOf(user, requestId), 'auth.login_role_mismatch', {
+      targetType: 'user',
+      targetId: user.id,
+      details: { actualRole: user.role, requestedRole: role, ip },
+    });
+    throw forbidden(`Role mismatch: your account is registered as ${user.role}, not ${role}.`);
   }
   await loginFailures.clearLoginFailures(email);
   return withTransaction(async (db) => {
@@ -233,7 +335,8 @@ export async function getMe(ctx) {
   let ambulance = null;
   if (user.ambulanceId) {
     const res = await pool.query(
-      `SELECT id, call_sign, display_name, vehicle_type, status, fuel_consumption_l_per_100km, network_status, last_seen_at
+      `SELECT id, call_sign AS "callSign", display_name AS "displayName", vehicle_type AS "vehicleType", status,
+              fuel_consumption_l_per_100km AS "fuelConsumptionLPer100km", network_status AS "networkStatus", last_seen_at AS "lastSeenAt"
        FROM ambulances WHERE tenant_id = $1 AND id = $2`,
       [ctx.tenantId, user.ambulanceId],
     );

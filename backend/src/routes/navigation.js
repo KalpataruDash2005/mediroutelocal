@@ -34,31 +34,48 @@ export function navigationRoutes(limits) {
   router.use(express.json({ limit: '10kb' }), navOrJwtAuth);
   router.use(rateLimiter({ scope: 'nav-client', ...limits.navClient, keyOf: (req) => req.navClient.id }));
 
-  const handle = (method, path, schema, work, status = 200) =>
-    router[method](path, validateRequest(schema), async (req, res) => {
+  const requireRbac = (...permissions) => (req, _res, next) => {
+    if (!req.auth) return next(); // X-API-Key clients do not carry req.auth
+    const userPerms = req.auth.permissions ?? [];
+    if (permissions.some((p) => userPerms.includes(p))) return next();
+    return next(forbidden('You do not have permission to perform this action.'));
+  };
+
+  const handle = (method, path, schema, work, status = 200, perms = null) => {
+    const chain = perms ? [requireRbac(...perms), validateRequest(schema)] : [validateRequest(schema)];
+    router[method](path, ...chain, async (req, res) => {
       res.status(status).json({
         data: await work(req.navClient.id, req.validated, req.navClient, req.context ?? null),
       });
     });
+  };
 
-  handle('get', '/hospitals', schemas.hospitals, (_client, { query }) => findHospitals(query));
+  handle('get', '/hospitals', schemas.hospitals, (_client, { query }) => findHospitals(query), 200, [
+    'facility:read',
+    'driver:route:navigate',
+  ]);
   router.get('/me', (req, res) => {
     res.json({
       data: {
         id: req.navClient.id,
         name: req.navClient.name,
-        role: req.navClient.role ?? 'driver',
+        role: req.context?.role ?? req.navClient.role ?? 'driver',
       },
     });
   });
-  router.get('/stats', async (req, res) => {
+  router.get('/stats', requireRbac('fleet:analytics:read', 'fleet:read'), async (req, res) => {
     if (req.context?.role === 'DRIVER') {
       throw forbidden('Drivers cannot access organization fleet statistics.');
     }
     res.json({ data: await trips.getStats(req.navClient.id) });
   });
-  router.get('/trips', async (req, res) => {
-    const isAdmin = req.navClient.role === 'admin' || req.context?.role === 'SUPERADMIN';
+  router.get('/trips', requireRbac('fleet:trips:read', 'fleet:read'), async (req, res) => {
+    const isAdmin =
+      req.navClient.role === 'admin' ||
+      req.context?.role === 'SUPERADMIN' ||
+      req.context?.role === 'SUPER_ADMIN' ||
+      req.context?.role === 'ORGANIZATION_ADMIN' ||
+      req.context?.role === 'tenant_admin';
     if (!isAdmin) {
       throw forbidden('Superadmin access is required to view fleet trips.');
     }
@@ -100,8 +117,13 @@ export function navigationRoutes(limits) {
     });
   });
 
-  router.get('/vehicles/summary', async (req, res) => {
-    const isAdmin = req.navClient.role === 'admin' || req.context?.role === 'SUPERADMIN';
+  router.get('/vehicles/summary', requireRbac('fleet:read', 'fleet:ambulances:read'), async (req, res) => {
+    const isAdmin =
+      req.navClient.role === 'admin' ||
+      req.context?.role === 'SUPERADMIN' ||
+      req.context?.role === 'SUPER_ADMIN' ||
+      req.context?.role === 'ORGANIZATION_ADMIN' ||
+      req.context?.role === 'tenant_admin';
     if (!isAdmin) {
       throw forbidden('Superadmin access is required.');
     }
@@ -110,7 +132,12 @@ export function navigationRoutes(limits) {
 
   router.get('/vehicles', async (req, res) => {
     const driverId = typeof req.query?.driverId === 'string' && req.query.driverId.trim() ? req.query.driverId.trim() : null;
-    const isAdmin = req.navClient.role === 'admin' || req.context?.role === 'SUPERADMIN';
+    const isAdmin =
+      req.navClient.role === 'admin' ||
+      req.context?.role === 'SUPERADMIN' ||
+      req.context?.role === 'SUPER_ADMIN' ||
+      req.context?.role === 'ORGANIZATION_ADMIN' ||
+      req.context?.role === 'tenant_admin';
     if (!driverId && !isAdmin) {
       throw forbidden('Driver ID or Superadmin access is required.');
     }
@@ -153,16 +180,37 @@ export function navigationRoutes(limits) {
     });
     res.json({ data: updated });
   });
-  handle('post', '/route', schemas.route, (_client, { body }) => trips.planRoute(body));
-  handle('post', '/trips', schemas.route, (client, { body }, _nc, ctx) => trips.startTrip(client, body, ctx), 201);
-  handle('get', '/trips/:id', schemas.byId, (client, { params }, _nc, ctx) =>
-    trips.getTrip(client, params.id, ctx),
+  handle('post', '/route', schemas.route, (_client, { body }) => trips.planRoute(body), 200, [
+    'driver:route:navigate',
+    'fleet:trips:read',
+  ]);
+  handle('post', '/trips', schemas.route, (client, { body }, _nc, ctx) => trips.startTrip(client, body, ctx), 201, [
+    'driver:trip:own',
+    'fleet:trips:read',
+  ]);
+  handle(
+    'get',
+    '/trips/:id',
+    schemas.byId,
+    (client, { params }, _nc, ctx) => trips.getTrip(client, params.id, ctx),
+    200,
+    ['driver:trip:own', 'fleet:trips:read'],
   );
-  handle('post', '/trips/:id/positions', schemas.position, (_id, { params, body }, client, ctx) =>
-    trips.addPosition(client, params.id, body, ctx),
+  handle(
+    'post',
+    '/trips/:id/positions',
+    schemas.position,
+    (_id, { params, body }, client, ctx) => trips.addPosition(client, params.id, body, ctx),
+    200,
+    ['driver:trip:own', 'ambulance:location'],
   );
-  handle('post', '/trips/:id/accept', schemas.accept, (client, { params, body }, _nc, ctx) =>
-    trips.acceptOffer(client, params.id, body.offerId, ctx),
+  handle(
+    'post',
+    '/trips/:id/accept',
+    schemas.accept,
+    (client, { params, body }, _nc, ctx) => trips.acceptOffer(client, params.id, body.offerId, ctx),
+    200,
+    ['driver:trip:own'],
   );
   handle('post', '/trips/:id/end', schemas.byId, async (_id, { params, body }, client, ctx) => {
     const trip = await trips.getTrip(client, params.id, ctx).catch(() => null);

@@ -39,16 +39,11 @@ const save = (name, value) => {
 
 const params = new URLSearchParams(window.location.search);
 
-// Clear any legacy persisted admin/auth keys so refresh or new visitors always start cleanly in Driver mode.
-localStorage.removeItem('mediroute.key');
-localStorage.removeItem('mediroute.token');
-localStorage.removeItem('mediroute.user');
-localStorage.removeItem('mediroute.mode');
-
 const state = {
-  key: '',
-  token: '',
-  user: null,
+  key: saved('key') ?? '',
+  token: saved('token') ?? '',
+  user: saved('user') ?? null,
+  gateAuthMode: 'login',
   driverAccount: saved('driverAccount') ?? null,
   driverVehicles: saved('driverVehicles') ?? [],
   activeVehicle: saved('activeVehicle') ?? null,
@@ -179,7 +174,98 @@ function confirmAction({ title, message, confirmLabel = 'Confirm' }) {
 
 // --- Panels & Mode ----------------------------------------------------------
 
-const PANELS = ['search', 'navigation', 'trips', 'incidents', 'history', 'profile'];
+const PANELS = ['search', 'navigation', 'trips', 'incidents', 'fuel', 'maintenance', 'chat', 'notifications', 'help', 'history', 'profile'];
+
+const CAP_FUEL_KEY = 'mediroute.captain.fuel';
+const CAP_MAINT_KEY = 'mediroute.captain.maint';
+const CAP_CHAT_KEY = 'mediroute.captain.chat';
+const CAP_NOTIF_KEY = 'mediroute.captain.notifs';
+
+function readStore(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeStore(key, val) {
+  localStorage.setItem(key, JSON.stringify(val));
+}
+function defaultNotifs() {
+  return readStore(CAP_NOTIF_KEY, [
+    { id: 'n1', title: 'Fleet Control Ready', body: 'All routing corridors and Valhalla traffic tiles active.', at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
+    { id: 'n2', title: 'Maintenance Reminder', body: 'Log pre-shift vehicle inspection in Service tab.', at: 'Today' }
+  ]);
+}
+function pushNotif(title, body) {
+  const list = defaultNotifs();
+  list.unshift({ id: String(Date.now()), title, body, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+  writeStore(CAP_NOTIF_KEY, list.slice(0, 25));
+}
+
+function renderCaptainWorkspace() {
+  const fuelLogs = readStore(CAP_FUEL_KEY, []);
+  const maintLogs = readStore(CAP_MAINT_KEY, []);
+  const chatMsgs = readStore(CAP_CHAT_KEY, [
+    { id: 'c0', from: 'Superadmin', text: 'Welcome Captain. Report any road closures or fuel logs here.', at: 'Dispatch' }
+  ]);
+  const notifs = defaultNotifs();
+
+  const totalL = fuelLogs.reduce((s, r) => s + Number(r.liters || 0), 0);
+  const totalCost = fuelLogs.reduce((s, r) => s + Number(r.cost || 0), 0);
+  const summaryEl = byId('drv-fuel-summary');
+  if (summaryEl) {
+    summaryEl.replaceChildren(
+      h('div', { class: 'drv-stat-card' }, h('span', null, 'Total Refills'), h('strong', null, String(fuelLogs.length))),
+      h('div', { class: 'drv-stat-card' }, h('span', null, 'Fuel Logged'), h('strong', null, `${totalL.toFixed(1)} L`)),
+      h('div', { class: 'drv-stat-card' }, h('span', null, 'Fuel Spend'), h('strong', null, `₹${totalCost.toFixed(0)}`))
+    );
+  }
+  const drvFuelEl = byId('drv-fuel-list');
+  if (drvFuelEl) {
+    drvFuelEl.replaceChildren(
+      ...(fuelLogs.length
+        ? fuelLogs.map((r) =>
+            h('li', { class: 'mr-list-item' }, h('strong', null, `${r.liters} L · ₹${r.cost}`), h('span', { class: 'mr-note' }, `${r.vehicle} · ${r.odo} km · ${r.at}`))
+          )
+        : [h('li', { class: 'mr-note' }, 'No fuel refills logged yet.')])
+    );
+  }
+  const drvMaintEl = byId('drv-maint-list');
+  if (drvMaintEl) {
+    drvMaintEl.replaceChildren(
+      ...(maintLogs.length
+        ? maintLogs.map((r) =>
+            h('li', { class: 'mr-list-item' }, h('strong', null, `${r.type} · ₹${r.cost}`), h('span', { class: 'mr-note' }, `${r.vehicle} · ${r.odo} km${r.notes ? ` · ${r.notes}` : ''} · ${r.at}`))
+          )
+        : [h('li', { class: 'mr-note' }, 'No maintenance records logged yet.')])
+    );
+  }
+  const renderChat = (el, mineName) => {
+    if (!el) return;
+    el.replaceChildren(
+      ...chatMsgs.map((m) =>
+        h('div', { class: `mr-chat-msg ${m.from === mineName ? 'is-mine' : ''}` }, h('strong', null, m.from), h('p', null, m.text), h('small', null, m.at))
+      )
+    );
+    el.scrollTop = el.scrollHeight;
+  };
+  renderChat(byId('drv-chat-thread'), 'Captain');
+  renderChat(byId('sa-chat-thread'), 'Superadmin');
+
+  const renderNotifs = (el) => {
+    if (!el) return;
+    el.replaceChildren(
+      ...notifs.map((n) => h('li', { class: 'mr-list-item' }, h('strong', null, n.title), h('span', { class: 'mr-note' }, `${n.body} · ${n.at}`)))
+    );
+  };
+  renderNotifs(byId('drv-notif-list'));
+  renderNotifs(byId('sa-notif-list'));
+
+  text('sa-notif-badge', String(notifs.length));
+  text('sa-chat-badge', String(chatMsgs.length));
+}
 
 function openPanel(name) {
   const target = PANELS.includes(name) ? name : 'map';
@@ -196,6 +282,8 @@ function openPanel(name) {
   if (target === 'incidents') renderIncidentsPanel();
   if (target === 'history') refreshStats();
   if (target === 'profile') renderProfile();
+  if (['fuel', 'maintenance', 'chat', 'notifications'].includes(target)) renderCaptainWorkspace();
+  setTimeout(() => map.resize(), 60);
 }
 
 function setThemePref(nextPref, { announce = true } = {}) {
@@ -273,7 +361,8 @@ async function fetchMe() {
       const me = await authApi('GET', '/me');
       state.user = me;
       save('user', me);
-      const isOrgAdmin = me?.role === 'ORGANIZATION_ADMIN' || me?.role === 'SUPER_ADMIN';
+      const isOrgAdmin =
+        me?.role === 'ORGANIZATION_ADMIN' || me?.role === 'SUPER_ADMIN' || me?.role === 'tenant_admin';
       state.clientRole = isOrgAdmin ? 'admin' : 'driver';
       state.mode = isOrgAdmin ? 'control' : 'driver';
       if (isOrgAdmin) {
@@ -327,6 +416,7 @@ async function applyAuthSession(session) {
   loadTraffic();
   if (state.mode === 'control') await loadFleet({ force: true });
   render();
+  setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
 }
 
 function clearAuthSession() {
@@ -388,9 +478,9 @@ async function signOut() {
     // Ignore network error on logout
   }
   clearAuthSession();
-  render();
-  openPanel('profile');
-  toast('Signed out.', { type: 'info' });
+  state.key = '';
+  save('key', null);
+  window.location.replace('/');
 }
 
 function renderAuthPanel() {
@@ -556,12 +646,11 @@ async function loadTrackedTrip() {
   }
 }
 
-function openAdminLogin(message = '') {
-  text('admin-login-error', message);
-  if (!byId('admin-login-dialog').open) byId('admin-login-dialog').showModal();
-}
-
 function exitSuperadmin() {
+  if (state.token) {
+    signOut();
+    return;
+  }
   state.key = '';
   state.clientRole = 'driver';
   state.mode = 'driver';
@@ -569,7 +658,7 @@ function exitSuperadmin() {
   save('mode', 'driver');
   renderProfile();
   render();
-  toast('Switched back to public Driver mode.', { type: 'info' });
+  toast('Signed out of Superadmin.', { type: 'info' });
 }
 
 function renderDriverModal() {
@@ -678,7 +767,7 @@ function signOutDriver() {
 function fail(error) {
   if (error.status === 401 && state.key) {
     exitSuperadmin();
-    toast('Superadmin session expired. Use Profile -> Superadmin Sign In if needed.', { type: 'warning' });
+    toast('Superadmin session expired. Please log in again from the home page.', { type: 'warning' });
     return;
   }
   state.online = error.status !== 0;
@@ -1885,14 +1974,13 @@ function renderProfile() {
         : `Driver: ${drv.name} · No vehicle registered/selected yet.`
       : 'Not logged in. Register your vehicle to get a Vehicle ID and enable tracking.'
   );
-  show('btn-open-admin-login', !isAdmin);
   show('btn-go-admin', isAdmin);
   show('btn-admin-logout', isAdmin);
   text(
     'role-status-text',
     isAdmin
       ? 'Signed in as Superadmin (Owner). Full Fleet Control Room unlocked.'
-      : 'Using Driver mode (no login required). Sign in only for Superadmin Fleet Control.'
+      : 'Signed in as Driver. Use the home page to log in as Superadmin.'
   );
   for (const btn of document.querySelectorAll('[data-set-mode]')) {
     btn.classList.toggle('is-active', btn.dataset.setMode === state.mode);
@@ -2210,8 +2298,12 @@ function renderSuperadminShell() {
   const isTracking = tab === 'tracking';
   show('sa-tracking-col', isTracking);
   show('sa-subpage-panel', !isTracking);
-  show('sa-analytics-view', tab === 'analytics');
+  show('sa-maintenance-view', tab === 'maintenance');
+  show('sa-fuel-view', tab === 'fuel');
   show('sa-vehicles-view', tab === 'vehicles');
+  show('sa-notifications-view', tab === 'notifications');
+  show('sa-chat-view', tab === 'chat');
+  show('sa-help-view', tab === 'help');
   show('sa-settings-view', tab === 'settings');
 
   if (!state.selectedTripId && vehicles.length) {
@@ -2419,12 +2511,37 @@ function renderSuperadminShell() {
       )
     );
   }
+  const maintWrap = byId('sa-maint-list');
+  if (maintWrap && tab === 'maintenance') {
+    const maintLogs = readStore(CAP_MAINT_KEY, []);
+    maintWrap.replaceChildren(
+      maintLogs.length
+        ? h('table', { class: 'mr-sa-table' },
+            h('thead', null, h('tr', null, h('th', null, 'Vehicle'), h('th', null, 'Captain'), h('th', null, 'Service'), h('th', null, 'Odometer'), h('th', null, 'Cost'), h('th', null, 'Notes'), h('th', null, 'Logged'))),
+            h('tbody', null, ...maintLogs.map((r) => h('tr', null, h('td', null, r.vehicle), h('td', null, r.captain), h('td', null, r.type), h('td', null, `${r.odo} km`), h('td', null, `₹${r.cost}`), h('td', null, r.notes || '—'), h('td', null, r.at))))
+          )
+        : h('p', { class: 'mr-note' }, 'No Captain maintenance records logged yet.')
+    );
+  }
+  const fuelWrap = byId('sa-fuel-list');
+  if (fuelWrap && tab === 'fuel') {
+    const fuelLogs = readStore(CAP_FUEL_KEY, []);
+    fuelWrap.replaceChildren(
+      fuelLogs.length
+        ? h('table', { class: 'mr-sa-table' },
+            h('thead', null, h('tr', null, h('th', null, 'Vehicle'), h('th', null, 'Captain'), h('th', null, 'Liters'), h('th', null, 'Cost'), h('th', null, 'Odometer'), h('th', null, 'Logged'))),
+            h('tbody', null, ...fuelLogs.map((r) => h('tr', null, h('td', null, r.vehicle), h('td', null, r.captain), h('td', null, `${r.liters} L`), h('td', null, `₹${r.cost}`), h('td', null, `${r.odo} km`), h('td', null, r.at))))
+          )
+        : h('p', { class: 'mr-note' }, 'No Captain fuel refills logged yet.')
+    );
+  }
+  renderCaptainWorkspace();
 }
 
 function render() {
   const isRbacUser = Boolean(state.user && state.token);
   const isAdmin = isRbacUser
-    ? state.user.role === 'ORGANIZATION_ADMIN' || state.user.role === 'SUPER_ADMIN'
+    ? state.user.role === 'ORGANIZATION_ADMIN' || state.user.role === 'SUPER_ADMIN' || state.user.role === 'tenant_admin'
     : state.clientRole === 'admin';
   const isControl = isAdmin && state.mode === 'control';
   const appEl = document.querySelector('.mr-app');
@@ -2433,6 +2550,10 @@ function render() {
     appEl.classList.toggle('is-superadmin', isControl);
   }
   show('superadmin-shell', isControl);
+  if (!isControl && innerWidth > 960 && state.activePanel === 'map') {
+    openPanel('navigation');
+  }
+  requestAnimationFrame(() => map.resize());
   show('admin-metrics-bar', false);
   show('btn-mode-toggle', !isRbacUser && isAdmin);
   show('workspace-mode-block', !isRbacUser && isAdmin);
@@ -2609,38 +2730,7 @@ function wire() {
     }
   });
 
-  // Superadmin Login Modal & Role Controls
-  byId('admin-login-cancel')?.addEventListener('click', () => byId('admin-login-dialog').close());
-  byId('admin-login-form')?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    text('admin-login-error', '');
-    const email = byId('admin-email').value.trim();
-    const password = byId('admin-password').value;
-    try {
-      const res = await fetch('/v1/nav/admin-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        return text('admin-login-error', 'Invalid credentials. Please bring valid Superadmin credentials.');
-      }
-      state.key = payload.data.token;
-      state.clientRole = 'admin';
-      state.mode = 'control';
-      byId('admin-password').value = '';
-      byId('admin-login-dialog').close();
-      openPanel('map');
-      await Promise.all([loadFleet({ force: true }), loadReports(), loadTraffic()]);
-      map.refreshTrafficTiles();
-      render();
-      toast('Welcome, Superadmin.', { type: 'success' });
-    } catch (error) {
-      text('admin-login-error', error.message || 'Cannot reach server.');
-    }
-  });
-  byId('btn-open-admin-login')?.addEventListener('click', () => openAdminLogin());
+  // Role Controls (Superadmin login handled on landing page; only Logout here)
   byId('btn-go-admin')?.addEventListener('click', () => setMode('control'));
   byId('btn-admin-logout')?.addEventListener('click', exitSuperadmin);
   byId('btn-admin-signout')?.addEventListener('click', exitSuperadmin);
@@ -2654,6 +2744,70 @@ function wire() {
       renderSuperadminShell();
     });
   }
+  let trafficLayersOn = true;
+  for (const btn of document.querySelectorAll('[data-map-layer]')) {
+    btn.addEventListener('click', () => {
+      const layer = btn.dataset.mapLayer;
+      if (layer === 'layers') {
+        trafficLayersOn = !trafficLayersOn;
+        btn.classList.toggle('is-active', trafficLayersOn);
+        map.setTrafficVisible(trafficLayersOn);
+      } else {
+        for (const b of document.querySelectorAll('[data-map-layer="map"],[data-map-layer="satellite"]')) {
+          b.classList.toggle('is-active', b === btn);
+        }
+        map.setBaseLayer(layer);
+      }
+    });
+  }
+  byId('drv-fuel-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const liters = Number(byId('drv-fuel-liters').value);
+    const cost = Number(byId('drv-fuel-cost').value);
+    const odo = Number(byId('drv-fuel-odo').value);
+    if (!liters || !cost) return;
+    const logs = readStore(CAP_FUEL_KEY, []);
+    const captain = state.user?.fullName || state.driverAccount?.name || 'Captain';
+    const vehicle = state.activeVehicle?.callSign || state.user?.ambulance?.displayName || 'AMB-01';
+    logs.unshift({ id: String(Date.now()), captain, vehicle, liters, cost, odo, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+    writeStore(CAP_FUEL_KEY, logs);
+    pushNotif('Fuel Logged', `${captain} (${vehicle}) logged ${liters} L (₹${cost})`);
+    e.target.reset();
+    renderCaptainWorkspace();
+    toast('Fuel record saved.', { type: 'success' });
+  });
+  byId('drv-maint-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const type = byId('drv-maint-type').value;
+    const cost = Number(byId('drv-maint-cost').value || 0);
+    const odo = Number(byId('drv-maint-odo').value || 0);
+    const notes = byId('drv-maint-notes').value.trim();
+    const logs = readStore(CAP_MAINT_KEY, []);
+    const captain = state.user?.fullName || state.driverAccount?.name || 'Captain';
+    const vehicle = state.activeVehicle?.callSign || state.user?.ambulance?.displayName || 'AMB-01';
+    logs.unshift({ id: String(Date.now()), captain, vehicle, type, cost, odo, notes, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+    writeStore(CAP_MAINT_KEY, logs);
+    pushNotif('Maintenance Logged', `${captain} (${vehicle}): ${type}`);
+    e.target.reset();
+    renderCaptainWorkspace();
+    toast('Maintenance record saved.', { type: 'success' });
+  });
+  const handleChatSubmit = (formId, inputId, sender) => {
+    byId(formId)?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = byId(inputId);
+      const textVal = input?.value.trim();
+      if (!textVal) return;
+      const msgs = readStore(CAP_CHAT_KEY, []);
+      msgs.push({ id: String(Date.now()), from: sender, text: textVal, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      writeStore(CAP_CHAT_KEY, msgs);
+      if (sender === 'Captain') pushNotif('New Captain Message', textVal);
+      input.value = '';
+      renderCaptainWorkspace();
+    });
+  };
+  handleChatSubmit('drv-chat-form', 'drv-chat-input', 'Captain');
+  handleChatSubmit('sa-chat-form', 'sa-chat-input', 'Superadmin');
   byId('btn-admin-refresh')?.addEventListener('click', () => loadFleet({ force: true }));
   byId('admin-search-input')?.addEventListener('input', (e) => {
     state.adminQuery = e.target.value;
@@ -2823,15 +2977,26 @@ applyTheme();
 if (state.a11y) document.querySelector('.mr-app').classList.add('drv-a11y');
 wire();
 if (state.trackToken) {
+  render();
   loadTrackedTrip();
   setInterval(loadTrackedTrip, 5000);
+} else if (!hasAuth()) {
+  window.location.replace('/');
 } else {
   render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-  resume().then(() => {
-    loadHospitals();
-    loadReports();
-    loadTraffic();
-    render();
+  fetchMe().then(() => {
+    if (!hasAuth()) {
+      window.location.replace('/');
+      return;
+    }
+    resume().then(() => {
+      loadHospitals();
+      loadReports();
+      loadTraffic();
+      if (state.mode === 'control') loadFleet({ force: true });
+      render();
+      setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+    });
   });
 }

@@ -1,4 +1,4 @@
-const CACHE = 'mediroute-shell-v4';
+const CACHE = 'mediroute-shell-v5';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/index.html', '/favicon.svg'])));

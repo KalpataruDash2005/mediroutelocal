@@ -13,6 +13,7 @@ export function authRoutes(limits) {
   const refreshLimit = rateLimiter({ scope: 'refresh', ...limits.refresh });
 
   router.post('/tenants', strict, originCheck, validateRequest(schemas.register), controller.register);
+  router.post('/auth/register', strict, originCheck, validateRequest(schemas.registerUser), controller.registerUser);
   router.post('/auth/login', strict, originCheck, validateRequest(schemas.login), controller.login);
   router.post('/auth/refresh', refreshLimit, originCheck, validateRequest(), controller.refresh);
   router.post('/auth/logout', refreshLimit, originCheck, validateRequest(), controller.logout);

@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "leaflet": "^1.9.4",
-    "lucide": "^1.96.0"
+    "lucide": "^1.96.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
