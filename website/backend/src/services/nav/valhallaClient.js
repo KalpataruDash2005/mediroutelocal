@@ -3,7 +3,8 @@ import { AppError } from '../../utils/errors.js';
 import { logger } from '../../utils/logger.js';
 import { decodePolyline } from './geo.js';
 
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = 15000;
+const OSRM_BASE = 'https://router.project-osrm.org/route/v1/driving';
 // Valhalla's codes for "no road near a point", "no path between them", and "exclude polygon/location conflict".
 const NO_ROUTE_CODES = new Set([167, 170, 171, 442]);
 // Valhalla maneuver types that a driver sees as something other than "carry on".
@@ -29,6 +30,10 @@ async function call(action, body) {
   try {
     response = await fetch(`${env.VALHALLA_URL.replace(/\/$/, '')}/${action}`, {
       method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'MediRoute/1.0',
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -75,19 +80,61 @@ function parseTrip(trip) {
  * Best route through `points` under current live speeds. `via` points are passed through, which is how
  * the time of a route already being driven is measured. `avoid` lists blocked places.
  */
+async function osrmFallback(points, { alternatives = true } = {}) {
+  const coords = points.map((p) => `${p.longitude},${p.latitude}`).join(';');
+  const url = `${OSRM_BASE}/${coords}?overview=full&geometries=polyline6&steps=true&alternatives=${alternatives ? '3' : 'false'}`;
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'MediRoute/1.0' },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.code !== 'Ok' || !Array.isArray(payload?.routes) || !payload.routes.length) {
+    throw new AppError('ROUTING_UNAVAILABLE', 'The routing server is not available.');
+  }
+  return payload.routes.map((r) => {
+    const steps = [];
+    let offset = 0;
+    for (const leg of r.legs ?? []) {
+      for (const s of leg.steps ?? []) {
+        const mod = s.maneuver?.modifier ? `${s.maneuver.type} ${s.maneuver.modifier}` : (s.maneuver?.type || 'straight');
+        steps.push({
+          turn: s.maneuver?.type === 'arrive' ? 'arrive' : mod,
+          instruction: `${mod}${s.name ? ` onto ${s.name}` : ''}`.trim(),
+          street: s.name || null,
+          atKm: Math.round(offset * 1000) / 1000,
+        });
+        offset += (s.distance ?? 0) / 1000;
+      }
+    }
+    return {
+      distanceKm: Math.round(((r.distance ?? 0) / 1000) * 1000) / 1000,
+      durationSeconds: Math.round(r.duration ?? 0),
+      geometry: decodePolyline(r.geometry ?? ''),
+      steps,
+    };
+  });
+}
+
 export async function route(points, costing, { via = [], avoid = [] } = {}) {
   const [from, to] = points;
   const avoidSlice = avoid.slice(0, 50);
-  const payload = await call('route', {
-    locations: [at(from), ...via.map((p) => ({ ...at(p), type: 'through' })), at(to)],
-    ...costing,
-    date_time: { type: 0 }, // "now": the setting that makes live speeds apply
-    ...(avoidSlice.length && {
-      exclude_locations: avoidSlice.map(at),
-      exclude_polygons: avoidSlice.map(avoidPolygon),
-    }),
-  });
-  return parseTrip(payload.trip);
+  try {
+    const payload = await call('route', {
+      locations: [at(from), ...via.map((p) => ({ ...at(p), type: 'through' })), at(to)],
+      ...costing,
+      date_time: { type: 0 }, // "now": the setting that makes live speeds apply
+      ...(avoidSlice.length && {
+        exclude_locations: avoidSlice.map(at),
+        exclude_polygons: avoidSlice.map(avoidPolygon),
+      }),
+    });
+    return parseTrip(payload.trip);
+  } catch (error) {
+    if (error.code === 'NO_ROUTE') throw error;
+    logger.warn('Valhalla route failed, falling back to OSRM', { error: error.message });
+    const list = await osrmFallback([from, ...via, to], { alternatives: false });
+    return list[0];
+  }
 }
 
 /**
@@ -105,30 +152,36 @@ export async function routeCandidates(points, costing, { avoid = [], alternates 
       exclude_polygons: avoidSlice.map(avoidPolygon),
     }),
   };
-  const [livePayload, altPayload] = await Promise.all([
-    call('route', { ...base, date_time: { type: 0 } }),
-    alternates > 0 ? call('route', { ...base, alternates }).catch(() => null) : Promise.resolve(null),
-  ]);
-  const list = [parseTrip(livePayload.trip)];
-  const seen = new Set([`${list[0].distanceKm}:${list[0].steps.length}`]);
-  const extraTrips = [
-    ...(altPayload?.trip ? [altPayload.trip] : []),
-    ...(altPayload?.alternates ?? []).map((a) => a?.trip).filter(Boolean),
-  ];
-  for (const t of extraTrips) {
-    const parsed = parseTrip(t);
-    const sig = `${parsed.distanceKm}:${parsed.steps.length}`;
-    if (!seen.has(sig)) {
-      seen.add(sig);
-      list.push(parsed);
+  try {
+    const [livePayload, altPayload] = await Promise.all([
+      call('route', { ...base, date_time: { type: 0 } }),
+      alternates > 0 ? call('route', { ...base, alternates }).catch(() => null) : Promise.resolve(null),
+    ]);
+    const list = [parseTrip(livePayload.trip)];
+    const seen = new Set([`${list[0].distanceKm}:${list[0].steps.length}`]);
+    const extraTrips = [
+      ...(altPayload?.trip ? [altPayload.trip] : []),
+      ...(altPayload?.alternates ?? []).map((a) => a?.trip).filter(Boolean),
+    ];
+    for (const t of extraTrips) {
+      const parsed = parseTrip(t);
+      const sig = `${parsed.distanceKm}:${parsed.steps.length}`;
+      if (!seen.has(sig)) {
+        seen.add(sig);
+        list.push(parsed);
+      }
     }
+    return list;
+  } catch (error) {
+    if (error.code === 'NO_ROUTE') throw error;
+    logger.warn('Valhalla candidates failed, falling back to OSRM', { error: error.message });
+    return osrmFallback([from, to], { alternatives: alternates > 0 });
   }
-  return list;
 }
 
 export async function reachable() {
   try {
-    return (await fetch(`${env.VALHALLA_URL.replace(/\/$/, '')}/status`, { signal: AbortSignal.timeout(2000) })).ok;
+    return (await fetch(`${env.VALHALLA_URL.replace(/\/$/, '')}/status`, { signal: AbortSignal.timeout(5000) })).ok;
   } catch {
     return false;
   }

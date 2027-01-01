@@ -1,7 +1,7 @@
 // The device's position, and what it is good enough for.
 import { distanceKm } from '../utils/geo.js';
 
-export const MAX_ACCURACY_M = 100; // worse fixes are shown but neither recorded nor navigated by
+export const MAX_ACCURACY_M = 250; // worse fixes are shown but neither recorded nor navigated by
 export const STALE_MS = 30_000;
 const POST_MIN_MS = 10_000;
 const POST_IDLE_MS = 30_000;

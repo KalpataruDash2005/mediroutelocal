@@ -16,7 +16,7 @@ import * as traffic from './trafficService.js';
 import * as router from './valhallaClient.js';
 
 const AREA_PAD_DEGREES = 0.05;
-export const MAX_ACCURACY_M = 100;
+export const MAX_ACCURACY_M = 250;
 const SAMPLE_MIN_S = 3;
 const SAMPLE_MAX_S = 60;
 const SAMPLE_MAX_KPH = 150;

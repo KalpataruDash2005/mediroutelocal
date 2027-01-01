@@ -1040,7 +1040,7 @@ async function choose(hospital) {
   renderHospitalsList();
   if (initialUsable(state.fix) && !isStale(state.fix)) {
     if (!usable(state.fix)) {
-      toast(`GPS accuracy is ±${Math.round(state.fix.accuracy)} m. Starting route; live updates wait for ≤ 100 m.`, {
+      toast(`GPS accuracy is ±${Math.round(state.fix.accuracy)} m. Starting route; live updates wait for ≤ 250 m.`, {
         type: 'warning'
       });
     }
@@ -1689,7 +1689,7 @@ function onFix(fix) {
   if (state.hospital && !state.trip) {
     if (initialUsable(fix)) {
       if (!usable(fix)) {
-        toast(`GPS accuracy is ±${Math.round(fix.accuracy)} m. Starting route; live updates wait for ≤ 100 m.`, {
+        toast(`GPS accuracy is ±${Math.round(fix.accuracy)} m. Starting route; live updates wait for ≤ 250 m.`, {
           type: 'warning'
         });
       }

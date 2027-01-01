@@ -1,5 +1,5 @@
 // The device's position, and what it is good enough for.
-export const MAX_ACCURACY_M = 100; // worse fixes are shown but neither sent nor navigated by
+export const MAX_ACCURACY_M = 250; // worse fixes are shown but neither sent nor navigated by
 export const MAX_INITIAL_ACCURACY_M = 1000; // coarse indoor/Wi-Fi fixes can still start an initial route
 export const STALE_MS = 30_000;
 const MOVING_EVERY_MS = 3500; // the server measures road speed between positions at least 3 s apart
