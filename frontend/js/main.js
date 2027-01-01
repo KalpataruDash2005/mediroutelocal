@@ -319,3 +319,81 @@ if (openWebAppBtn) {
     }
   });
 }
+
+// Mobile App OS selector + Download & Install
+const mobileOsDd = $('#mobile-os-dd');
+const mobileOsBtn = $('#mobile-os-btn');
+const mobileOsMenu = $('#mobile-os-menu');
+const mobileOsInput = $('#mobile-os');
+const mobileOsBadge = $('#mobile-os-badge');
+const mobileOsText = $('#mobile-os-text');
+const openMobileAppBtn = $('#open-mobile-app');
+const mobileDlg = $('#mobile-dl');
+
+if (mobileOsDd && mobileOsBtn && mobileOsMenu && openMobileAppBtn) {
+  const setOs = (os, badge, label) => {
+    mobileOsInput.value = os;
+    mobileOsBadge.textContent = badge;
+    mobileOsBadge.classList.toggle('is-sa', os === 'ios');
+    mobileOsText.textContent = label;
+    $$('li', mobileOsMenu).forEach(li => li.setAttribute('aria-selected', String(li.dataset.os === os)));
+    if (os === 'android') {
+      openMobileAppBtn.setAttribute('href', '/downloads/mediroute-android.apk');
+      openMobileAppBtn.setAttribute('download', 'MediRoute-Android.apk');
+      openMobileAppBtn.textContent = 'Download & Install (Android)';
+    } else {
+      openMobileAppBtn.setAttribute('href', '#ios-download');
+      openMobileAppBtn.removeAttribute('download');
+      openMobileAppBtn.textContent = 'Download & Install (iOS)';
+    }
+  };
+
+  // Auto-detect iPhone/iPad visitors and pre-select iOS
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    setOs('ios', 'iO', 'iOS App (iPhone)');
+  }
+
+  const toggleOsMenu = (open) => {
+    mobileOsDd.classList.toggle('open', open);
+    mobileOsBtn.setAttribute('aria-expanded', String(open));
+    mobileOsMenu.hidden = !open;
+  };
+
+  mobileOsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleOsMenu(mobileOsMenu.hidden);
+  });
+
+  $$('li', mobileOsMenu).forEach(li => {
+    li.addEventListener('click', () => {
+      setOs(li.dataset.os, li.dataset.badge, li.dataset.label);
+      toggleOsMenu(false);
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!mobileOsDd.contains(e.target)) toggleOsMenu(false);
+  });
+
+  const closeMobile = () => {
+    mobileDlg?.classList.remove('show');
+    setTimeout(() => mobileDlg?.close(), 220);
+  };
+
+  openMobileAppBtn.addEventListener('click', (e) => {
+    if (mobileOsInput.value === 'ios' && mobileDlg) {
+      e.preventDefault();
+      mobileDlg.showModal();
+      requestAnimationFrame(() => mobileDlg.classList.add('show'));
+    }
+  });
+
+  $('.close', mobileDlg)?.addEventListener('click', closeMobile);
+  mobileDlg?.addEventListener('click', (e) => {
+    if (e.target === mobileDlg) closeMobile();
+  });
+  mobileDlg?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeMobile();
+  });
+}

@@ -173,7 +173,7 @@
  <div class="dl-head" data-reveal>
   <svg class="spark" viewBox="0 0 40 40" aria-hidden="true"><path d="M8 22L3 10M19 17L22 3M28 24L38 15"/></svg>
   <h2 data-split="words">Run MediRoute Everywhere.</h2>
-  <p>Native Windows and Mobile apps are coming soon. Access the full MediRoute GPS &amp; Fleet web platform right now by signing in.</p>
+  <p>Access the full MediRoute GPS &amp; Fleet web platform or download our cross-platform mobile app for iOS and Android.</p>
  </div>
  <div class="dl-grid">
   <div data-reveal class="d-05"><article class="dl-card featured lift" data-tilt>
@@ -199,12 +199,34 @@
   <div data-reveal class="d-25"><article class="dl-card lift" data-tilt>
    <div class="dl-top">
     <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 5.5h3M11 18.5h2"/></svg></span>
-    <span class="dl-tag">Coming Soon</span>
+    <span class="dl-tag">iOS &amp; Android</span>
    </div>
    <h3>Mobile App</h3>
-   <small>Android (APK / Play) &amp; iOS (App Store)</small>
-   <p>Native Android and iOS cockpit app for ambulance drivers with offline map caching.</p>
-   <button type="button" class="btn ghost is-soon" disabled aria-disabled="true">Coming Soon</button>
+   <small>Exact Web App Features · Phone Ready</small>
+   <p>Full MediRoute Driver &amp; Fleet experience wrapped for iOS and Android with live GPS and wake lock.</p>
+   <div class="mobile-os-picker">
+    <div class="role-dd" id="mobile-os-dd">
+     <input type="hidden" id="mobile-os" value="android">
+     <button type="button" class="role-btn" id="mobile-os-btn" aria-haspopup="listbox" aria-expanded="false">
+      <span class="role-btn-main">
+       <span class="role-badge" id="mobile-os-badge">AN</span>
+       <span id="mobile-os-text">Android App (.apk)</span>
+      </span>
+      <svg class="role-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+     </button>
+     <ul class="role-menu" id="mobile-os-menu" role="listbox" hidden>
+      <li role="option" data-os="android" data-badge="AN" data-label="Android App (.apk)" aria-selected="true">
+       <span class="role-badge">AN</span>
+       <div><b>Android App</b><small>Direct .apk download &amp; install</small></div>
+      </li>
+      <li role="option" data-os="ios" data-badge="iO" data-label="iOS App (iPhone)" aria-selected="false">
+       <span class="role-badge is-sa">iO</span>
+       <div><b>iOS App</b><small>iPhone &amp; iPad install package</small></div>
+      </li>
+     </ul>
+    </div>
+   </div>
+   <a class="btn" id="open-mobile-app" href="/downloads/mediroute-android.apk" download="MediRoute-Android.apk" data-magnetic="0.25">Download &amp; Install</a>
   </article></div>
  </div>
 </section>
@@ -283,6 +305,20 @@
   <button class="btn submit" data-no-roll>Login</button>
   <p class="msg" role="status"></p>
  </form>
+</dialog>
+<dialog id="mobile-dl" aria-labelledby="mobile-dl-title">
+ <button class="close" type="button" aria-label="Close">×</button>
+ <h2 id="mobile-dl-title">MediRoute for iOS</h2>
+ <p class="mobile-dl-sub">Apple requires iOS apps to be signed with an Apple Developer account (TestFlight / .ipa) before direct installation on iPhone.</p>
+ <div class="mobile-dl-list">
+  <a class="btn mobile-dl-btn" href="/downloads/mediroute-ios.ipa" download="MediRoute-iOS.ipa" id="ios-ipa-link" data-no-roll>
+   <span>Download iOS Package (.ipa)</span>
+  </a>
+ </div>
+ <div class="mobile-dl-note">
+  <strong>How to install on your friend's iPhone:</strong>
+  <p>1. Direct <code>.ipa</code> installation requires an Apple Developer signature (TestFlight / Ad-Hoc UDID).<br>2. Without an Apple Developer account, install <b>Expo Go</b> from the App Store and open the MediRoute iOS project.</p>
+ </div>
 </dialog>
 <script type="module" src="/js/main.js"></script>
 </body>

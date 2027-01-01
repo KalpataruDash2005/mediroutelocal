@@ -166,7 +166,10 @@ u{text-decoration:none;border-bottom:4px solid var(--blue);padding-bottom:2px}
 .dl-card h3{font-size:1.35rem}
 .dl-card small{font-size:.82rem;font-weight:600;color:var(--blue)}
 .dl-card p{font-size:.92rem;line-height:1.55;margin-bottom:10px;flex:1}
-.dl-card .btn{width:100%}
+.mobile-os-picker{width:100%;margin-bottom:4px}
+.mobile-os-picker .role-btn{border-radius:14px;padding:10px 12px}
+.mobile-os-picker .role-menu{top:auto;bottom:calc(100% + 6px);z-index:40}
+.dl-card .btn{width:100%;justify-content:center;text-decoration:none}
 .dl-card .btn.is-soon{opacity:.65;cursor:not-allowed;pointer-events:none}
 .quick{display:flex;margin-top:26px;border:1px solid var(--line);border-radius:999px;background:#fff;max-width:420px;padding:4px}
 .quick input{flex:1;min-width:0;border:0;background:none;padding:0 18px;font-size:16px;min-height:44px}
@@ -195,6 +198,12 @@ dialog{margin:auto;width:min(420px,calc(100% - 24px));max-height:94dvh;overflow-
 dialog::-webkit-scrollbar{display:none}
 dialog h2{font-size:1.65rem;margin-bottom:12px}
 dialog.show{opacity:1;transform:none}dialog::backdrop{background:rgba(10,11,13,.55);backdrop-filter:blur(6px)}
+.mobile-dl-sub{color:var(--mute);font-size:.94rem;line-height:1.5;margin-bottom:16px}
+.mobile-dl-list{display:flex;flex-direction:column;gap:10px;margin-bottom:16px}
+.mobile-dl-btn{width:100%;justify-content:center;text-decoration:none}
+.mobile-dl-note{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:.84rem;line-height:1.5;color:var(--mute)}
+.mobile-dl-note strong{display:block;color:var(--ink);margin-bottom:4px}
+.mobile-dl-note code{background:#fff;border:1px solid var(--line);padding:2px 6px;border-radius:6px;font-size:.8rem;color:var(--ink)}
 .close{position:absolute;right:12px;top:10px;width:44px;height:44px;display:grid;place-items:center;font-size:1.8rem}
 .tabs{display:flex;background:var(--soft);border-radius:30px;padding:4px;margin-bottom:12px}.tabs button{flex:1;min-height:38px;padding:5px;border-radius:30px;font-weight:500}.tabs .on{background:#fff;box-shadow:0 2px 8px #0001}
 label{display:block;font-size:.84rem;font-weight:500;margin-bottom:3px}
