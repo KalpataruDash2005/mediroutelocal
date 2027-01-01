@@ -1,10 +1,15 @@
 import pg from 'pg';
 import { env } from '../env.js';
 
+const useRemoteSsl =
+  Boolean(env.DATABASE_URL) &&
+  !/localhost|127\.0\.0\.1|@postgres:/i.test(env.DATABASE_URL);
+
 export const pool = new pg.Pool({
   connectionString: env.DATABASE_URL,
+  ...(useRemoteSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   max: 10,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 10000,
   idleTimeoutMillis: 30000,
   statement_timeout: 10000,
 });
