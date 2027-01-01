@@ -1,0 +1,1898 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; font-src 'self' data:; img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://valhalla1.openstreetmap.de https://valhalla1.openstreetmap.org https://router.project-osrm.org https://* http://localhost:* http://127.0.0.1:* http://192.168.*:* http://10.*:*;" />
+  <title>MediRoute Captain — Desktop Cockpit</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-app: #f6f7f9;
+      --bg-map: #eaecef;
+      --surface: rgba(255, 255, 255, 0.96);
+      --surface-solid: #ffffff;
+      --surface-card: #f6f7f9;
+      --surface-hover: #eceef2;
+      --text-main: #0a0b0d;
+      --text-secondary: #374151;
+      --text-muted: #5a6170;
+      --border: #e4e6eb;
+      --shadow: 0 12px 32px rgba(10, 11, 13, 0.10);
+      --teal: #0a0b0d;
+      --teal-fg: #ffffff;
+      --rail-active-bg: #0a0b0d;
+      --rail-active-fg: #ffffff;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --red-border: #fecaca;
+      --green: #16a34a;
+      --green-bg: #f0fdf4;
+      --amber: #d97706;
+      --amber-bg: #fef3c7;
+    }
+
+    [data-theme='dark'] {
+      --bg-app: #09090b;
+      --bg-map: #111214;
+      --surface: rgba(17, 18, 20, 0.96);
+      --surface-solid: #111214;
+      --surface-card: #181a20;
+      --surface-hover: #22252d;
+      --text-main: #ffffff;
+      --text-secondary: #d4d4d8;
+      --text-muted: #a1a1aa;
+      --border: #27272a;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      --teal: #ffffff;
+      --teal-fg: #0a0b0d;
+      --rail-active-bg: #ffffff;
+      --rail-active-fg: #0a0b0d;
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.16);
+      --red-border: rgba(239, 68, 68, 0.4);
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.16);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.16);
+    }
+    [data-theme='dark'] #nav-map .leaflet-tile-pane {
+      filter: invert(1) hue-rotate(180deg) brightness(0.88) contrast(0.96) saturate(0.72);
+    }
+    [data-theme='dark'] .mr-banner.offer { border-color: rgba(34, 197, 94, 0.4); color: #86efac; }
+    [data-theme='dark'] .mr-badge.ok { border-color: rgba(34, 197, 94, 0.4); }
+    [data-theme='dark'] .mr-badge.amber { border-color: rgba(245, 158, 11, 0.4); }
+
+    body {
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg-app);
+      color: var(--text-main);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Vertical Captain Navigation Rail */
+    .mr-rail {
+      width: 78px;
+      background: var(--surface-solid);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 8px;
+      gap: 4px;
+      overflow-y: auto;
+      z-index: 1200;
+      flex-shrink: 0;
+    }
+    .mr-rail-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      margin-bottom: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      width: 100%;
+    }
+    .mr-rail-brand span {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--text-main);
+    }
+    .mr-nav-btn {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 12px;
+      padding: 7px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mr-nav-btn:hover { background: var(--surface-hover); color: var(--text-main); }
+    .mr-nav-btn.is-active { background: var(--rail-active-bg); color: var(--rail-active-fg); }
+    .mr-nav-btn svg { width: 18px; height: 18px; }
+    .mr-nav-label { font-size: 10px; font-weight: 600; line-height: 1.1; }
+
+    /* Main Workspace */
+    .mr-main {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: 100vh;
+      background: var(--bg-map);
+    }
+    #nav-map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* Top Status Bar */
+    .mr-topbar {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 1000;
+    }
+    .mr-topbar > * { pointer-events: auto; }
+    .mr-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      border-radius: 999px;
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+    }
+    .mr-mode-chip {
+      background: var(--teal);
+      color: var(--teal-fg);
+      border: 0;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mr-stat { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
+    .mr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); display: inline-block; }
+    .mr-dot.ok { background: var(--green); }
+    .mr-dot.warn { background: var(--amber); }
+    .mr-dot.err { background: var(--red); }
+
+    .mr-top-actions { display: flex; align-items: center; gap: 8px; }
+    .mr-action-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      border-radius: 999px;
+      padding: 7px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mr-action-btn.primary { background: var(--teal); color: var(--teal-fg); border-color: var(--teal); }
+
+    /* Turn-by-Turn Active Navigation HUD */
+    .mr-nav-hud {
+      position: absolute;
+      top: 66px;
+      left: 14px;
+      right: 14px;
+      max-width: 680px;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 12px 16px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mr-nav-top-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .mr-nav-turn-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .mr-turn-icon {
+      width: 40px; height: 40px; border-radius: 12px;
+      background: var(--teal); color: var(--teal-fg);
+      display: grid; place-items: center; font-weight: 800; font-size: 18px; flex-shrink: 0;
+    }
+    .mr-nav-turn-dist { font-size: 18px; font-weight: 700; color: var(--text-main); }
+    .mr-nav-turn-street { font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mr-nav-speed-box { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+    .mr-speed-badge {
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 5px 10px;
+      text-align: center;
+    }
+    .mr-speed-badge strong { display: block; font-size: 16px; line-height: 1.1; }
+    .mr-speed-badge span { font-size: 10px; color: var(--text-muted); }
+    .mr-eta-meta { text-align: right; font-size: 12px; }
+    .mr-eta-meta strong { display: block; font-size: 15px; color: var(--green); }
+    .mr-eta-meta span { color: var(--text-muted); }
+
+    .mr-banner {
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .mr-banner.offer { background: var(--green-bg); border: 1px solid #bbf7d0; color: #166534; }
+    .mr-banner.warn { background: var(--red-bg); border: 1px solid var(--red-border); color: var(--red); }
+    .mr-nav-bottom-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* Sliding Left Panel */
+    .mr-panel {
+      position: absolute;
+      top: 66px;
+      left: 14px;
+      bottom: 14px;
+      width: 390px;
+      max-width: calc(100% - 28px);
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      z-index: 1050;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .mr-panel-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .mr-panel-head h2 { font-size: 16px; font-weight: 700; }
+    .mr-close-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-card);
+      border-radius: 8px;
+      width: 28px; height: 28px;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    .mr-panel-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1;
+    }
+
+    /* Cards, Forms, Buttons */
+    .mr-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mr-card h3 { font-size: 13px; font-weight: 700; }
+    .mr-note { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+    .mr-field { display: flex; flex-direction: column; gap: 4px; }
+    .mr-field span { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+    .mr-field input, .mr-field select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-solid);
+      font-size: 13px;
+    }
+    .mr-btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .mr-btn-primary { background: var(--teal); color: var(--teal-fg); }
+    .mr-btn-outline { background: var(--surface-solid); border: 1px solid var(--border); color: var(--text-main); }
+    .mr-btn-danger { background: var(--red); color: #ffffff; }
+    .mr-btn-amber { background: var(--amber); color: #ffffff; }
+    .mr-btn-sm { padding: 5px 10px; font-size: 11px; border-radius: 8px; }
+    .mr-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+    .mr-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+    .mr-list-item {
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .mr-list-item.is-clickable { cursor: pointer; }
+    .mr-list-item.is-selected { border-color: var(--teal); background: var(--surface-hover); }
+    .mr-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .mr-badge.ok { background: var(--green-bg); color: var(--green); border-color: #bbf7d0; }
+    .mr-badge.warn { background: var(--red-bg); color: var(--red); border-color: var(--red-border); }
+    .mr-badge.amber { background: var(--amber-bg); color: var(--amber); border-color: #fde68a; }
+
+    .mr-stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .mr-stat-box {
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+    }
+    .mr-stat-box span { display: block; font-size: 11px; color: var(--text-muted); }
+    .mr-stat-box strong { font-size: 16px; font-weight: 700; }
+
+    .mr-chat-thread {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 360px;
+      overflow-y: auto;
+      padding: 4px 0;
+    }
+    .mr-chat-msg {
+      padding: 8px 11px;
+      border-radius: 12px;
+      font-size: 12px;
+      max-width: 88%;
+      border: 1px solid var(--border);
+      background: var(--surface-card);
+    }
+    .mr-chat-msg.me {
+      align-self: flex-end;
+      background: var(--teal);
+      color: var(--teal-fg);
+      border-color: var(--teal);
+    }
+    .mr-chat-meta { font-size: 10px; opacity: 0.75; margin-top: 3px; }
+
+    /* Superadmin Sync View */
+    .mr-superadmin-view {
+      position: absolute;
+      inset: 0;
+      background: var(--bg-app);
+      z-index: 1100;
+      overflow-y: auto;
+      padding: 72px 24px 24px;
+    }
+    .mr-sa-container { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+    /* Captain Auth Gate Modal */
+    dialog.mr-dialog {
+      margin: auto;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--surface-solid);
+      color: var(--text-main);
+      box-shadow: 0 24px 60px rgba(10, 11, 13, 0.22);
+      width: 420px;
+      max-width: calc(100vw - 32px);
+      padding: 20px;
+    }
+    dialog.mr-dialog::backdrop { background: rgba(10, 11, 13, 0.45); backdrop-filter: blur(4px); }
+    .mr-seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-card); border-radius: 10px; padding: 3px; border: 1px solid var(--border); }
+    .mr-seg button { border: 0; background: transparent; padding: 7px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .mr-seg button.is-active { background: var(--surface-solid); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+
+    .mr-toast {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--teal);
+      color: var(--teal-fg);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      z-index: 1300;
+      box-shadow: var(--shadow);
+    }
+  </style>
+</head>
+<body>
+  <!-- Captain Navigation Rail -->
+  <nav class="mr-rail" aria-label="Captain navigation">
+    <div class="mr-rail-brand" title="MediRoute Captain">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="32" height="32" rx="8" fill="#141722"/>
+        <g transform="translate(6 6) scale(0.375)">
+          <path d="M25 6 Q30 29 58 38" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="butt"/>
+          <path d="M6 25 Q29 30 38 58" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="butt"/>
+          <path d="M41 7 Q38.5 13.5 36.2 18.8" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="butt"/>
+          <path d="M7 41 Q13.5 38.5 18.8 36.2" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="butt"/>
+          <path d="M57 23 Q50.5 24.8 45.2 26.4" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="butt"/>
+          <path d="M23 57 Q24.8 50.5 26.4 45.2" stroke="#FFFFFF" stroke-width="6.8" stroke-linecap="butt"/>
+        </g>
+      </svg>
+      <span>Captain</span>
+    </div>
+
+    <button type="button" class="mr-nav-btn is-active" data-nav="map">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+      <span class="mr-nav-label">Map</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <span class="mr-nav-label">Search</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+      <span class="mr-nav-label">Nav</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="trips">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      <span class="mr-nav-label">Trips</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="incidents">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <span class="mr-nav-label">Incidents</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="fuel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="22" x2="15" y2="22"/><line x1="4" y1="9" x2="14" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/></svg>
+      <span class="mr-nav-label">Fuel</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="service">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      <span class="mr-nav-label">Service</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="chat">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span class="mr-nav-label">Chat</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="alerts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      <span class="mr-nav-label">Alerts</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="help">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <span class="mr-nav-label">Help</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="history">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span class="mr-nav-label">History</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="profile">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      <span class="mr-nav-label">Profile</span>
+    </button>
+    <button type="button" class="mr-nav-btn" data-nav="superadmin" style="margin-top:auto;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      <span class="mr-nav-label">Sync</span>
+    </button>
+  </nav>
+
+  <!-- Main Workspace -->
+  <main class="mr-main">
+    <div id="nav-map" role="region" aria-label="MediRoute Captain Map"></div>
+
+    <!-- Top Status Bar -->
+    <header class="mr-topbar">
+      <div class="mr-pill">
+        <button id="btn-captain-badge" type="button" class="mr-mode-chip">Captain Cockpit</button>
+        <span class="mr-stat">
+          <span id="gps-dot" class="mr-dot"></span>
+          <span id="gps-state">GPS requesting…</span>
+        </span>
+        <span class="mr-stat">
+          <strong id="top-speed">0</strong> km/h
+        </span>
+        <span class="mr-stat">
+          <span id="net-dot" class="mr-dot ok"></span>
+          <span id="net-state">Online</span>
+        </span>
+      </div>
+
+      <div class="mr-top-actions">
+        <button id="btn-gps-toggle" type="button" class="mr-action-btn primary">Start GPS</button>
+        <button id="btn-nearest-hosp" type="button" class="mr-action-btn">Nearest Hospital</button>
+        <button id="btn-theme-toggle" type="button" class="mr-action-btn" title="Switch Theme (Auto: Dark 7 PM – 6 AM)">Theme: Auto</button>
+      </div>
+    </header>
+
+    <!-- Active Turn-by-Turn HUD -->
+    <section id="active-hud" class="mr-nav-hud hidden" aria-label="Turn by turn navigation">
+      <div class="mr-nav-top-row">
+        <div class="mr-nav-turn-main">
+          <div id="hud-turn-icon" class="mr-turn-icon">↑</div>
+          <div style="min-width:0;">
+            <p id="hud-turn-dist" class="mr-nav-turn-dist">—</p>
+            <p id="hud-turn-street" class="mr-nav-turn-street">Follow route</p>
+          </div>
+        </div>
+        <div class="mr-nav-speed-box">
+          <div class="mr-speed-badge">
+            <strong id="hud-speed">0</strong>
+            <span>km/h</span>
+          </div>
+          <div class="mr-eta-meta">
+            <strong id="hud-eta">—</strong>
+            <span id="hud-dist">—</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="faster-banner" class="mr-banner offer hidden">
+        <span id="faster-text">Faster clear route available.</span>
+        <div class="mr-row">
+          <button id="btn-take-faster" type="button" class="mr-btn mr-btn-primary mr-btn-sm">Switch</button>
+          <button id="btn-keep-route" type="button" class="mr-btn mr-btn-outline mr-btn-sm">Keep</button>
+        </div>
+      </div>
+
+      <div id="offroute-banner" class="mr-banner warn hidden">
+        <span id="offroute-text">Off-route detected. Recalculating…</span>
+      </div>
+
+      <div class="mr-nav-bottom-bar">
+        <span id="hud-engine-note" class="mr-note">Valhalla Routing</span>
+        <div class="mr-row">
+          <button id="btn-hud-obstacle" type="button" class="mr-btn mr-btn-outline mr-btn-sm">Report Obstacle</button>
+          <button id="btn-hud-end" type="button" class="mr-btn mr-btn-danger mr-btn-sm">End Trip</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sliding Captain Panel -->
+    <section id="captain-panel" class="mr-panel hidden" aria-label="Captain Panel">
+      <div class="mr-panel-head">
+        <h2 id="panel-title">Search Hospitals</h2>
+        <button id="btn-close-panel" type="button" class="mr-close-btn" aria-label="Close panel">✕</button>
+      </div>
+      <div class="mr-panel-body">
+        <!-- Search Panel -->
+        <div id="view-search" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <button id="btn-one-tap-nearest" type="button" class="mr-btn mr-btn-danger">One-Tap Nearest Hospital</button>
+          <div class="mr-card">
+            <label class="mr-field">
+              <span>Origin (A) — Auto-updated by GPS</span>
+              <input id="origin-input" value="22.3072, 73.1812" />
+            </label>
+            <label class="mr-field">
+              <span>Search All 5,000+ Hospitals</span>
+              <input id="hosp-search" placeholder="Search hospital or city (e.g. SSG, Civil, Sterling)…" />
+            </label>
+            <label class="mr-field">
+              <span>Destination Hospital (B)</span>
+              <select id="hosp-select"></select>
+            </label>
+            <button id="btn-find-routes" type="button" class="mr-btn mr-btn-primary">Find Routes (Valhalla)</button>
+          </div>
+          <div id="routes-card" class="mr-card hidden">
+            <h3>Available Routes (Click to Switch)</h3>
+            <ul id="routes-list" class="mr-list"></ul>
+          </div>
+        </div>
+
+        <!-- Nav Panel -->
+        <div id="view-nav" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div id="nav-summary-card" class="mr-card">
+            <h3>Active Navigation</h3>
+            <p id="nav-status-note" class="mr-note">No active trip. Use Search to compute a route.</p>
+            <div class="mr-stats-grid">
+              <div class="mr-stat-box"><span>ETA</span><strong id="panel-eta">—</strong></div>
+              <div class="mr-stat-box"><span>Distance</span><strong id="panel-dist">—</strong></div>
+              <div class="mr-stat-box"><span>Speed</span><strong id="panel-speed">0 km/h</strong></div>
+              <div class="mr-stat-box"><span>Reroutes</span><strong id="panel-reroutes">0</strong></div>
+            </div>
+            <div class="mr-row">
+              <button id="btn-reroute-now" type="button" class="mr-btn mr-btn-outline mr-btn-sm">Reroute Now</button>
+              <button id="btn-end-trip" type="button" class="mr-btn mr-btn-danger mr-btn-sm">End Trip</button>
+            </div>
+          </div>
+          <div class="mr-card">
+            <h3>Turn-by-Turn Maneuvers</h3>
+            <ul id="maneuvers-list" class="mr-list"></ul>
+          </div>
+        </div>
+
+        <!-- Trips Panel -->
+        <div id="view-trips" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mr-card">
+            <h3>Live Captain Trip</h3>
+            <p id="trip-live-note" class="mr-note">No active trip in progress.</p>
+            <div id="trip-live-details" class="mr-stats-grid hidden">
+              <div class="mr-stat-box"><span>Destination</span><strong id="trip-dest">—</strong></div>
+              <div class="mr-stat-box"><span>Captain</span><strong id="trip-captain">—</strong></div>
+              <div class="mr-stat-box"><span>Vehicle</span><strong id="trip-vehicle">—</strong></div>
+              <div class="mr-stat-box"><span>Started</span><strong id="trip-started">—</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Incidents Panel -->
+        <div id="view-incidents" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mr-card">
+            <h3>Report Road Hurdle / Obstacle</h3>
+            <p class="mr-note">Obstacles are avoided automatically by Valhalla routing.</p>
+            <div class="mr-row">
+              <button type="button" class="mr-btn mr-btn-danger mr-btn-sm" data-obs="road_blocked">Road Blocked</button>
+              <button type="button" class="mr-btn mr-btn-amber mr-btn-sm" data-obs="accident">Accident</button>
+              <button type="button" class="mr-btn mr-btn-primary mr-btn-sm" data-obs="flooded">Flooded</button>
+            </div>
+            <label class="mr-field">
+              <span>Details (optional)</span>
+              <input id="obs-desc" type="text" maxlength="140" placeholder="Landmark or lane details" />
+            </label>
+          </div>
+          <div class="mr-card">
+            <h3>Active Obstacles</h3>
+            <ul id="obs-list" class="mr-list"></ul>
+          </div>
+        </div>
+
+        <!-- Fuel Panel -->
+        <div id="view-fuel" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mr-stats-grid">
+            <div class="mr-stat-box"><span>Total Liters</span><strong id="fuel-total-l">0 L</strong></div>
+            <div class="mr-stat-box"><span>Total Cost</span><strong id="fuel-total-c">₹0</strong></div>
+          </div>
+          <form id="fuel-form" class="mr-card">
+            <h3>Log Fuel Refill</h3>
+            <label class="mr-field"><span>Liters (L)</span><input id="fuel-liters" type="number" step="0.1" min="0.5" required /></label>
+            <label class="mr-field"><span>Cost (₹)</span><input id="fuel-cost" type="number" step="1" min="1" required /></label>
+            <label class="mr-field"><span>Odometer (km)</span><input id="fuel-odo" type="number" step="1" min="0" required /></label>
+            <button type="submit" class="mr-btn mr-btn-primary">Save Fuel Record</button>
+          </form>
+          <ul id="fuel-list" class="mr-list"></ul>
+        </div>
+
+        <!-- Service / Maintenance Panel -->
+        <div id="view-service" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <form id="service-form" class="mr-card">
+            <h3>Log Vehicle Service</h3>
+            <label class="mr-field">
+              <span>Service Type</span>
+              <select id="service-type">
+                <option value="Routine Service">Routine Service</option>
+                <option value="Oil & Filter">Oil &amp; Filter</option>
+                <option value="Tires & Brakes">Tires &amp; Brakes</option>
+                <option value="Oxygen & Medical Gear">Oxygen &amp; Medical Gear</option>
+                <option value="Battery / Electrical">Battery / Electrical</option>
+              </select>
+            </label>
+            <label class="mr-field"><span>Cost (₹)</span><input id="service-cost" type="number" step="1" min="0" required /></label>
+            <label class="mr-field"><span>Odometer (km)</span><input id="service-odo" type="number" step="1" min="0" required /></label>
+            <label class="mr-field"><span>Notes</span><input id="service-notes" type="text" maxlength="160" placeholder="Details" /></label>
+            <button type="submit" class="mr-btn mr-btn-primary">Save Service Record</button>
+          </form>
+          <ul id="service-list" class="mr-list"></ul>
+        </div>
+
+        <!-- Chat Panel -->
+        <div id="view-chat" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div id="chat-thread" class="mr-chat-thread"></div>
+          <form id="chat-form" class="mr-row">
+            <input id="chat-input" type="text" placeholder="Message Superadmin / Dispatch..." style="flex:1;padding:8px 10px;border:1px solid var(--border);border-radius:10px;" required />
+            <button type="submit" class="mr-btn mr-btn-primary">Send</button>
+          </form>
+        </div>
+
+        <!-- Alerts Panel -->
+        <div id="view-alerts" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <ul id="alerts-list" class="mr-list"></ul>
+        </div>
+
+        <!-- Help Panel -->
+        <div id="view-help" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mr-card"><h3>GPS Permission &amp; Live Tracking</h3><p class="mr-note">MediRoute Captain requests GPS on startup and updates Origin (A) automatically. Speed is shown in km/h.</p></div>
+          <div class="mr-card"><h3>Valhalla Routing &amp; Rerouting</h3><p class="mr-note">Uses configured MediRoute server /v1/nav/route or public Valhalla with alternate routes, obstacle avoidance, and automatic off-route rerouting.</p></div>
+          <div class="mr-card"><h3>Local Storage &amp; Superadmin Sync</h3><p class="mr-note">All Captain logs (Fuel, Service, Chat, History, Incidents) persist locally and sync to Superadmin when a deployment URL is configured.</p></div>
+        </div>
+
+        <!-- History Panel -->
+        <div id="view-history" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mr-stats-grid">
+            <div class="mr-stat-box"><span>Completed Trips</span><strong id="hist-count">0</strong></div>
+            <div class="mr-stat-box"><span>Total Distance</span><strong id="hist-km">0 km</strong></div>
+          </div>
+          <ul id="history-list" class="mr-list"></ul>
+        </div>
+
+        <!-- Profile Panel -->
+        <div id="view-profile" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mr-card">
+            <h3>Captain Profile</h3>
+            <p id="profile-summary" class="mr-note">Not signed in.</p>
+            <div class="mr-row">
+              <button id="btn-open-auth" type="button" class="mr-btn mr-btn-primary mr-btn-sm">Captain Login / Register</button>
+              <button id="btn-logout-captain" type="button" class="mr-btn mr-btn-danger mr-btn-sm hidden">Sign Out</button>
+            </div>
+          </div>
+          <div class="mr-card">
+            <h3>Registered Vehicle</h3>
+            <p id="vehicle-summary" class="mr-note">No vehicle registered.</p>
+          </div>
+          <div class="mr-card">
+            <h3>Appearance &amp; Theme</h3>
+            <p class="mr-note">Auto switches to Dark at 7:00 PM and Light at 6:00 AM.</p>
+            <label class="mr-field">
+              <span>Theme Mode</span>
+              <select id="profile-theme-select">
+                <option value="auto">Auto (7 PM – 6 AM Dark)</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Superadmin & Sync View -->
+    <section id="superadmin-view" class="mr-superadmin-view hidden" aria-label="Superadmin Sync">
+      <div class="mr-sa-container">
+        <div class="mr-card" style="background:var(--surface-solid);padding:20px;">
+          <h2 style="font-size:18px;">Superadmin Global Deployment &amp; Sync</h2>
+          <p class="mr-note">Configure your hosted MediRoute deployment URL to sync local Captain logs (Profile, Fuel, Service, Incidents, History, Chat) or open the global Superadmin Control Room.</p>
+          <label class="mr-field">
+            <span>Deployment URL (https:// or local/LAN http://)</span>
+            <input id="deploy-url" placeholder="https://mediroute.yourdomain.com" />
+          </label>
+          <div class="mr-row">
+            <button id="btn-save-url" type="button" class="mr-btn mr-btn-outline">Save Deployment URL</button>
+            <button id="btn-sync-all" type="button" class="mr-btn mr-btn-primary">Sync All to Superadmin</button>
+            <button id="btn-open-sa" type="button" class="mr-btn mr-btn-outline">Open Global Superadmin</button>
+          </div>
+          <p id="sa-msg" class="mr-note" style="font-weight:600;"></p>
+        </div>
+      </div>
+    </section>
+
+    <div id="toast" class="mr-toast hidden" role="status"></div>
+  </main>
+
+  <!-- Captain Registration / Login Modal -->
+  <dialog id="captain-auth-modal" class="mr-dialog" aria-labelledby="auth-modal-title">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 id="auth-modal-title" style="font-size:16px;">Captain Registration / Login</h2>
+      <button id="btn-close-auth" type="button" class="mr-close-btn">✕</button>
+    </div>
+    <div class="mr-seg" style="margin-bottom:12px;">
+      <button type="button" id="tab-login" class="is-active">Captain Login</button>
+      <button type="button" id="tab-register">Register Captain</button>
+    </div>
+    <form id="captain-auth-form" style="display:flex;flex-direction:column;gap:10px;">
+      <label id="field-cap-name" class="mr-field hidden">
+        <span>Full Name</span>
+        <input id="cap-name" type="text" placeholder="Captain Full Name" />
+      </label>
+      <label class="mr-field">
+        <span>Phone / Captain ID</span>
+        <input id="cap-id" type="text" required placeholder="e.g. 9876543210" />
+      </label>
+      <label class="mr-field">
+        <span>Password</span>
+        <input id="cap-pass" type="password" required minlength="4" placeholder="Minimum 4 characters" />
+      </label>
+      <div id="field-cap-vehicle" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+        <label class="mr-field">
+          <span>Vehicle Plate / Call Sign</span>
+          <input id="cap-plate" type="text" placeholder="e.g. GJ-06-AMB-108" />
+        </label>
+        <label class="mr-field">
+          <span>Vehicle Type</span>
+          <select id="cap-vtype">
+            <option value="ambulance">Ambulance</option>
+            <option value="two_wheeler">Two-Wheeler / Bike</option>
+            <option value="car">Car / Van</option>
+            <option value="truck">Truck / Cargo</option>
+            <option value="bus">Bus</option>
+          </select>
+        </label>
+      </div>
+      <p id="auth-error" class="mr-note hidden" style="color:var(--red);font-weight:600;"></p>
+      <button id="btn-auth-submit" type="submit" class="mr-btn mr-btn-primary">Login as Captain</button>
+    </form>
+  </dialog>
+
+  <script src="./hospitals-data.js"></script>
+  <script>
+    const HOSPITALS = Array.isArray(window.MEDIROUTE_HOSPITALS) && window.MEDIROUTE_HOSPITALS.length
+      ? window.MEDIROUTE_HOSPITALS
+      : [
+          { id: 'ssg', name: 'SSG Hospital (Vadodara)', city: 'Vadodara', lat: 22.3039, lon: 73.1923 },
+          { id: 'gmers', name: 'GMERS Gotri Hospital', city: 'Vadodara', lat: 22.3137, lon: 73.1407 },
+          { id: 'sterling', name: 'Sterling Hospital', city: 'Vadodara', lat: 22.3125, lon: 73.1628 },
+          { id: 'bhailal', name: 'Bhailal Amin Hospital', city: 'Vadodara', lat: 22.3204, lon: 73.1691 },
+          { id: 'civil-ahm', name: 'Civil Hospital Ahmedabad', city: 'Ahmedabad', lat: 23.0525, lon: 72.6029 },
+          { id: 'newcivil-srt', name: 'New Civil Hospital Surat', city: 'Surat', lat: 21.1818, lon: 72.8226 }
+        ];
+
+    const KEYS = {
+      account: 'mediroute.captain.account',
+      session: 'mediroute.captain.session',
+      themePref: 'mediroute.captain.themePref',
+      fuel: 'mediroute.captain.fuel',
+      service: 'mediroute.captain.service',
+      chat: 'mediroute.captain.chat',
+      alerts: 'mediroute.captain.alerts',
+      history: 'mediroute.captain.history',
+      incidents: 'mediroute.captain.incidents'
+    };
+
+    const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+    function getValidSession() {
+      const session = readJson(KEYS.session, null);
+      if (!session || !session.captainId) return null;
+      if (typeof session.expiresAt === 'number' && Date.now() > session.expiresAt) {
+        localStorage.removeItem(KEYS.session);
+        return null;
+      }
+      if (!session.expiresAt) {
+        session.expiresAt = Date.now() + SESSION_TTL_MS;
+        writeJson(KEYS.session, session);
+      }
+      return session;
+    }
+
+    function resolveTheme(pref) {
+      if (pref === 'light' || pref === 'dark') return pref;
+      const hour = new Date().getHours();
+      return (hour >= 19 || hour < 6) ? 'dark' : 'light';
+    }
+
+    function getThemePref() {
+      const saved = localStorage.getItem(KEYS.themePref);
+      return (saved === 'light' || saved === 'dark' || saved === 'auto') ? saved : 'auto';
+    }
+
+    function applyTheme(pref) {
+      const mode = (pref === 'light' || pref === 'dark' || pref === 'auto') ? pref : 'auto';
+      const resolved = resolveTheme(mode);
+      document.documentElement.setAttribute('data-theme', resolved);
+      const label = mode === 'auto' ? 'Theme: Auto' : (mode === 'dark' ? 'Theme: Dark' : 'Theme: Light');
+      const btn = document.getElementById('btn-theme-toggle');
+      if (btn) btn.textContent = label;
+      const sel = document.getElementById('profile-theme-select');
+      if (sel && sel.value !== mode) sel.value = mode;
+    }
+
+    function setThemePref(mode) {
+      localStorage.setItem(KEYS.themePref, mode);
+      applyTheme(mode);
+    }
+
+    function readJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    function writeJson(key, val) {
+      localStorage.setItem(key, JSON.stringify(val));
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    function addAlert(title, detail) {
+      const alerts = readJson(KEYS.alerts, []);
+      alerts.unshift({ id: Date.now(), title, detail, at: new Date().toLocaleTimeString() });
+      writeJson(KEYS.alerts, alerts.slice(0, 50));
+      renderAlerts();
+    }
+
+    // Salted SHA-256 local password hashing (no plaintext password stored)
+    async function hashPassword(password, saltHex) {
+      const enc = new TextEncoder();
+      const data = enc.encode(saltHex + ':' + password);
+      const buf = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    function randomSaltHex() {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    // Map Setup
+    const map = L.map('nav-map', { zoomControl: false }).setView([22.3072, 73.1812], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+    const routeLayer = L.layerGroup().addTo(map);
+    const obsLayer = L.layerGroup().addTo(map);
+    let gpsMarker = null;
+
+    function createPopupNode(title, subtitle) {
+      const wrap = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.textContent = title;
+      wrap.appendChild(strong);
+      if (subtitle) {
+        const p = document.createElement('div');
+        p.textContent = subtitle;
+        wrap.appendChild(p);
+      }
+      return wrap;
+    }
+
+    const hospitalLayer = L.layerGroup().addTo(map);
+    const hospSelect = document.getElementById('hosp-select');
+    const hospSearchInput = document.getElementById('hosp-search');
+
+    function refreshHospitalOptions(queryText = '') {
+      const o = currentFix || { lat: 22.3072, lon: 73.1812 };
+      const q = String(queryText || '').trim().toLowerCase();
+      const sorted = HOSPITALS
+        .filter(h => !q || h.name.toLowerCase().includes(q) || String(h.city || '').toLowerCase().includes(q))
+        .map(h => {
+          const dLat = (h.lat - o.lat) * 111.32;
+          const dLon = (h.lon - o.lon) * 111.32 * Math.cos((o.lat * Math.PI) / 180);
+          return { ...h, approxKm: Math.hypot(dLat, dLon) };
+        })
+        .sort((a, b) => a.approxKm - b.approxKm)
+        .slice(0, 80);
+
+      const prevVal = hospSelect.value;
+      hospSelect.textContent = '';
+      sorted.forEach(h => {
+        const opt = document.createElement('option');
+        opt.value = h.id;
+        opt.textContent = `${h.name} (${h.approxKm.toFixed(1)} km)`;
+        hospSelect.appendChild(opt);
+      });
+      if (prevVal && sorted.some(h => h.id === prevVal)) {
+        hospSelect.value = prevVal;
+      }
+
+      hospitalLayer.clearLayers();
+      sorted.slice(0, 50).forEach(h => {
+        L.marker([h.lat, h.lon])
+          .bindPopup(createPopupNode(h.name, `${h.city || 'Hospital'} · ${h.approxKm.toFixed(1)} km`))
+          .addTo(hospitalLayer);
+      });
+    }
+    refreshHospitalOptions('');
+    hospSearchInput.addEventListener('input', () => refreshHospitalOptions(hospSearchInput.value));
+
+    // State
+    let serverUrl = '';
+    let gpsWatchId = null;
+    let currentFix = null;
+    let routes = [];
+    let selectedRouteId = null;
+    let activeTrip = null;
+    let rerouteCount = 0;
+    let lastRerouteAt = 0;
+    let fasterCandidate = null;
+    let authMode = 'login';
+
+    // Geometry & Polyline6
+    function decodePolyline6(str) {
+      let index = 0, lat = 0, lon = 0;
+      const coords = [];
+      while (index < str.length) {
+        let shift = 0, result = 0, b;
+        do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+        lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+        shift = 0; result = 0;
+        do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+        lon += (result & 1) ? ~(result >> 1) : (result >> 1);
+        coords.push([lat / 1e6, lon / 1e6]);
+      }
+      return coords;
+    }
+
+    function distM(lat1, lon1, lat2, lon2) {
+      const R = 6371000, dLat = (lat2 - lat1) * Math.PI / 180, dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function minDistToPathM(lat, lon, coords) {
+      let best = Infinity;
+      for (let i = 0; i < coords.length; i++) {
+        const d = distM(lat, lon, coords[i][0], coords[i][1]);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    function parseOrigin() {
+      const parts = document.getElementById('origin-input').value.split(',');
+      const lat = parseFloat(parts[0]);
+      const lon = parseFloat(parts[1]);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
+      if (currentFix) return { lat: currentFix.lat, lon: currentFix.lon };
+      return { lat: 22.3072, lon: 73.1812 };
+    }
+
+    // Valhalla / Server / OSRM Routing
+    async function fetchValhallaRoutes(oLat, oLon, dLat, dLon, obstacles) {
+      const payload = {
+        locations: [{ lat: oLat, lon: oLon }, { lat: dLat, lon: dLon }],
+        costing: 'auto',
+        alternates: 2,
+        directions_options: { units: 'kilometers' }
+      };
+      if (obstacles.length > 0) {
+        payload.exclude_locations = obstacles.slice(0, 10).map(o => ({ lat: o.lat, lon: o.lon }));
+      }
+
+      // 1) Configured MediRoute Server /v1/nav/route
+      if (serverUrl) {
+        try {
+          const res = await fetch(serverUrl + '/v1/nav/route', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const parsed = normalizeValhalla(data, obstacles, 'MediRoute Server');
+            if (parsed.length) return parsed;
+          }
+        } catch { /* fall through to public Valhalla */ }
+      }
+
+      // 2) Public Valhalla
+      try {
+        const res = await fetch('https://valhalla1.openstreetmap.de/route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const parsed = normalizeValhalla(data, obstacles, 'Valhalla');
+          if (parsed.length) return parsed;
+        }
+      } catch { /* fall through to OSRM */ }
+
+      // 3) OSRM Fallback
+      const osrmRes = await fetch(`https://router.project-osrm.org/route/v1/driving/${oLon},${oLat};${dLon},${dLat}?overview=full&geometries=geojson&alternatives=3&steps=true`);
+      const osrmData = await osrmRes.json();
+      return (osrmData.routes || []).map((r, idx) => {
+        const coords = r.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+        const hasObstacle = obstacles.some(o => coords.some(([clat, clon]) => distM(o.lat, o.lon, clat, clon) < 120));
+        const maneuvers = (r.legs?.[0]?.steps || []).map(s => ({
+          instruction: s.maneuver?.type ? `${s.maneuver.type} ${s.maneuver.modifier || ''}`.trim() : 'Continue',
+          street: s.name || 'Road',
+          distanceM: s.distance || 0
+        }));
+        return {
+          id: 'osrm-' + idx,
+          engine: 'OSRM Fallback',
+          coords,
+          distanceM: r.distance,
+          durationS: r.duration,
+          hasObstacle,
+          maneuvers
+        };
+      });
+    }
+
+    function normalizeValhalla(data, obstacles, engineName) {
+      const trips = [];
+      if (data.trip) trips.push(data.trip);
+      if (Array.isArray(data.alternates)) {
+        data.alternates.forEach(a => { if (a.trip) trips.push(a.trip); });
+      }
+      return trips.map((trip, idx) => {
+        const leg = trip.legs?.[0];
+        if (!leg || !leg.shape) return null;
+        const coords = decodePolyline6(leg.shape);
+        const hasObstacle = obstacles.some(o => coords.some(([clat, clon]) => distM(o.lat, o.lon, clat, clon) < 120));
+        const maneuvers = (leg.maneuvers || []).map(m => ({
+          instruction: m.instruction || 'Continue',
+          street: (m.street_names && m.street_names[0]) || m.instruction || 'Road',
+          distanceM: (m.length || 0) * 1000
+        }));
+        return {
+          id: 'val-' + idx,
+          engine: engineName,
+          coords,
+          distanceM: (trip.summary?.length || 0) * 1000,
+          durationS: trip.summary?.time || 0,
+          hasObstacle,
+          maneuvers
+        };
+      }).filter(Boolean);
+    }
+
+    function renderRoutes() {
+      routeLayer.clearLayers();
+      const list = document.getElementById('routes-list');
+      list.textContent = '';
+      document.getElementById('routes-card').classList.toggle('hidden', routes.length === 0);
+
+      routes.forEach((r, idx) => {
+        const isSel = r.id === selectedRouteId;
+        const line = L.polyline(r.coords, {
+          color: isSel ? (r.hasObstacle ? '#dc2626' : '#0a0b0d') : '#64748b',
+          weight: isSel ? 6 : 4,
+          opacity: isSel ? 0.95 : 0.55,
+          dashArray: isSel ? null : '8 6'
+        }).addTo(routeLayer);
+        line.on('click', () => selectRoute(r.id));
+        if (isSel) map.fitBounds(line.getBounds(), { padding: [50, 50] });
+
+        const li = document.createElement('li');
+        li.className = 'mr-list-item is-clickable' + (isSel ? ' is-selected' : '');
+        const left = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = `${idx === 0 ? 'Fastest' : 'Alt ' + idx} · ${Math.max(1, Math.round(r.durationS / 60))} min`;
+        const sub = document.createElement('div');
+        sub.className = 'mr-note';
+        sub.textContent = `${(r.distanceM / 1000).toFixed(1)} km · ${r.engine}`;
+        left.appendChild(title);
+        left.appendChild(sub);
+
+        const badge = document.createElement('span');
+        badge.className = 'mr-badge ' + (r.hasObstacle ? 'warn' : 'ok');
+        badge.textContent = r.hasObstacle ? 'Obstacle' : 'Clear';
+
+        li.appendChild(left);
+        li.appendChild(badge);
+        li.addEventListener('click', () => selectRoute(r.id));
+        list.appendChild(li);
+      });
+    }
+
+    function selectRoute(id) {
+      selectedRouteId = id;
+      renderRoutes();
+      updateNavigationHud();
+    }
+
+    function updateNavigationHud() {
+      const sel = routes.find(r => r.id === selectedRouteId);
+      const hud = document.getElementById('active-hud');
+      if (!sel || !activeTrip) {
+        hud.classList.add('hidden');
+        document.getElementById('nav-status-note').textContent = 'No active trip. Use Search to compute a route.';
+        return;
+      }
+      hud.classList.remove('hidden');
+
+      const firstM = sel.maneuvers[0] || { instruction: 'Follow route', street: activeTrip.hospital.name, distanceM: sel.distanceM };
+      const distText = firstM.distanceM < 1000 ? `${Math.round(firstM.distanceM)} m` : `${(firstM.distanceM / 1000).toFixed(1)} km`;
+      const etaMin = Math.max(1, Math.round(sel.durationS / 60));
+      const totalKm = (sel.distanceM / 1000).toFixed(1) + ' km';
+
+      document.getElementById('hud-turn-dist').textContent = distText;
+      document.getElementById('hud-turn-street').textContent = firstM.instruction;
+      document.getElementById('hud-eta').textContent = `${etaMin} min`;
+      document.getElementById('hud-dist').textContent = totalKm;
+      document.getElementById('hud-engine-note').textContent = `${sel.engine} · To ${activeTrip.hospital.name}`;
+
+      document.getElementById('nav-status-note').textContent = `Navigating to ${activeTrip.hospital.name}`;
+      document.getElementById('panel-eta').textContent = `${etaMin} min`;
+      document.getElementById('panel-dist').textContent = totalKm;
+      document.getElementById('panel-reroutes').textContent = String(rerouteCount);
+
+      // Faster route banner check
+      const faster = routes.find(r => r.id !== sel.id && !r.hasObstacle && r.durationS < sel.durationS - 60);
+      const fasterBanner = document.getElementById('faster-banner');
+      if (faster) {
+        fasterCandidate = faster;
+        const savedMin = Math.max(1, Math.round((sel.durationS - faster.durationS) / 60));
+        document.getElementById('faster-text').textContent = `Faster clear route saves ~${savedMin} min.`;
+        fasterBanner.classList.remove('hidden');
+      } else {
+        fasterCandidate = null;
+        fasterBanner.classList.add('hidden');
+      }
+
+      // Maneuvers list
+      const mList = document.getElementById('maneuvers-list');
+      mList.textContent = '';
+      sel.maneuvers.slice(0, 20).forEach(m => {
+        const li = document.createElement('li');
+        li.className = 'mr-list-item';
+        const s = document.createElement('span');
+        s.textContent = m.instruction;
+        const b = document.createElement('span');
+        b.className = 'mr-badge';
+        b.textContent = m.distanceM < 1000 ? `${Math.round(m.distanceM)} m` : `${(m.distanceM / 1000).toFixed(1)} km`;
+        li.appendChild(s);
+        li.appendChild(b);
+        mList.appendChild(li);
+      });
+    }
+
+    async function computeRoutes(hospital, isReroute = false) {
+      const origin = parseOrigin();
+      const obstacles = readJson(KEYS.incidents, []);
+      showToast(isReroute ? 'Off-route: recalculating Valhalla route…' : 'Calculating Valhalla routes…');
+      try {
+        routes = await fetchValhallaRoutes(origin.lat, origin.lon, hospital.lat, hospital.lon, obstacles);
+        routes.sort((a, b) => (a.hasObstacle - b.hasObstacle) || (a.durationS - b.durationS));
+        if (!routes.length) throw new Error('No routes returned');
+        selectedRouteId = routes[0].id;
+        activeTrip = {
+          id: activeTrip?.id || 'trip-' + Date.now(),
+          hospital,
+          startedAt: activeTrip?.startedAt || new Date().toLocaleTimeString(),
+          distanceKm: Number((routes[0].distanceM / 1000).toFixed(1))
+        };
+        renderRoutes();
+        updateNavigationHud();
+        renderTripsPanel();
+        showToast(`Found ${routes.length} route(s) to ${hospital.name}`);
+      } catch {
+        showToast('Routing unavailable. Check internet or server URL.');
+      }
+    }
+
+    function endTrip() {
+      if (!activeTrip) return;
+      const history = readJson(KEYS.history, []);
+      history.unshift({
+        id: activeTrip.id,
+        hospital: activeTrip.hospital.name,
+        distanceKm: activeTrip.distanceKm,
+        completedAt: new Date().toLocaleString()
+      });
+      writeJson(KEYS.history, history.slice(0, 50));
+      addAlert('Trip Completed', `Arrived at ${activeTrip.hospital.name} (${activeTrip.distanceKm} km)`);
+      activeTrip = null;
+      routes = [];
+      selectedRouteId = null;
+      rerouteCount = 0;
+      routeLayer.clearLayers();
+      document.getElementById('offroute-banner').classList.add('hidden');
+      updateNavigationHud();
+      renderTripsPanel();
+      renderHistory();
+      showToast('Trip completed and saved to History.');
+    }
+
+    // GPS Permission First & Live Watch
+    function startGps() {
+      if (!navigator.geolocation) {
+        document.getElementById('gps-state').textContent = 'GPS unavailable';
+        document.getElementById('gps-dot').className = 'mr-dot err';
+        return;
+      }
+      if (gpsWatchId !== null) return;
+      document.getElementById('gps-state').textContent = 'GPS acquiring…';
+      document.getElementById('gps-dot').className = 'mr-dot warn';
+      document.getElementById('btn-gps-toggle').textContent = 'Stop GPS';
+
+      gpsWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const speedKmh = Number.isFinite(pos.coords.speed) && pos.coords.speed >= 0
+            ? Math.round(pos.coords.speed * 3.6)
+            : 0;
+          currentFix = { lat, lon, accuracy: pos.coords.accuracy || 50, speedKmh };
+
+          document.getElementById('gps-state').textContent = `GPS live (±${Math.round(currentFix.accuracy)}m)`;
+          document.getElementById('gps-dot').className = 'mr-dot ok';
+          document.getElementById('top-speed').textContent = String(speedKmh);
+          document.getElementById('hud-speed').textContent = String(speedKmh);
+          document.getElementById('panel-speed').textContent = `${speedKmh} km/h`;
+          document.getElementById('origin-input').value = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+
+          if (!gpsMarker) {
+            gpsMarker = L.circleMarker([lat, lon], {
+              radius: 8, color: '#ffffff', weight: 2, fillColor: '#16a34a', fillOpacity: 1
+            }).addTo(map);
+            map.setView([lat, lon], 14);
+            refreshHospitalOptions(hospSearchInput?.value || '');
+          } else {
+            gpsMarker.setLatLng([lat, lon]);
+          }
+
+          // Off-route detection (> 60m) + auto-reroute (20s throttle)
+          if (activeTrip && selectedRouteId) {
+            const sel = routes.find(r => r.id === selectedRouteId);
+            if (sel && sel.coords.length) {
+              const offM = minDistToPathM(lat, lon, sel.coords);
+              const threshold = Math.max(60, currentFix.accuracy);
+              const offBanner = document.getElementById('offroute-banner');
+              if (offM > threshold) {
+                offBanner.classList.remove('hidden');
+                if (Date.now() - lastRerouteAt > 20000) {
+                  lastRerouteAt = Date.now();
+                  rerouteCount += 1;
+                  computeRoutes(activeTrip.hospital, true);
+                }
+              } else {
+                offBanner.classList.add('hidden');
+              }
+            }
+          }
+        },
+        async (err) => {
+          // Fallback to Windows native GeoCoordinateWatcher / network location
+          if (window.medirouteDesktop?.getSystemLocation) {
+            const fallback = await window.medirouteDesktop.getSystemLocation().catch(() => null);
+            if (fallback && Number.isFinite(fallback.latitude) && Number.isFinite(fallback.longitude)) {
+              const lat = fallback.latitude;
+              const lon = fallback.longitude;
+              currentFix = { lat, lon, accuracy: fallback.accuracy || 50, speedKmh: 0 };
+              document.getElementById('gps-state').textContent = `GPS live (${fallback.source === 'windows-gps' ? 'Win' : 'Net'} ±${Math.round(currentFix.accuracy)}m)`;
+              document.getElementById('gps-dot').className = 'mr-dot ok';
+              document.getElementById('origin-input').value = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+              if (!gpsMarker) {
+                gpsMarker = L.circleMarker([lat, lon], {
+                  radius: 8, color: '#ffffff', weight: 2, fillColor: '#16a34a', fillOpacity: 1
+                }).addTo(map);
+                map.setView([lat, lon], 14);
+              } else {
+                gpsMarker.setLatLng([lat, lon]);
+              }
+              refreshHospitalOptions(hospSearchInput?.value || '');
+              return;
+            }
+          }
+          document.getElementById('gps-state').textContent = err.code === 1 ? 'GPS denied' : 'GPS unavailable';
+          document.getElementById('gps-dot').className = 'mr-dot err';
+          document.getElementById('btn-gps-toggle').textContent = 'Start GPS';
+          gpsWatchId = null;
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+      );
+    }
+
+    function stopGps() {
+      if (gpsWatchId !== null) {
+        navigator.geolocation.clearWatch(gpsWatchId);
+        gpsWatchId = null;
+      }
+      document.getElementById('gps-state').textContent = 'GPS paused';
+      document.getElementById('gps-dot').className = 'mr-dot';
+      document.getElementById('btn-gps-toggle').textContent = 'Start GPS';
+    }
+
+    // Panel Navigation
+    const PANEL_VIEWS = ['search', 'nav', 'trips', 'incidents', 'fuel', 'service', 'chat', 'alerts', 'help', 'history', 'profile'];
+    const PANEL_TITLES = {
+      search: 'Search Hospitals', nav: 'Navigation Details', trips: 'Live Captain Trip',
+      incidents: 'Incidents & Obstacles', fuel: 'Fuel Log & Usage', service: 'Vehicle Service',
+      chat: 'Dispatch Chat', alerts: 'Captain Alerts', help: 'Help Center',
+      history: 'Trip History', profile: 'Captain Profile'
+    };
+
+    function openNav(tab) {
+      document.querySelectorAll('.mr-nav-btn').forEach(b => b.classList.toggle('is-active', b.dataset.nav === tab));
+      const saView = document.getElementById('superadmin-view');
+      const panel = document.getElementById('captain-panel');
+
+      if (tab === 'superadmin') {
+        saView.classList.remove('hidden');
+        panel.classList.add('hidden');
+        return;
+      }
+      saView.classList.add('hidden');
+
+      if (tab === 'map') {
+        panel.classList.add('hidden');
+        setTimeout(() => map.invalidateSize(), 50);
+        return;
+      }
+
+      panel.classList.remove('hidden');
+      document.getElementById('panel-title').textContent = PANEL_TITLES[tab] || 'Captain';
+      PANEL_VIEWS.forEach(v => {
+        document.getElementById('view-' + v).classList.toggle('hidden', v !== tab);
+      });
+    }
+
+    document.querySelectorAll('.mr-nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => openNav(btn.dataset.nav));
+    });
+    document.getElementById('btn-close-panel').addEventListener('click', () => openNav('map'));
+
+    // Renderers (DOM API only — zero innerHTML XSS)
+    function renderObstacles() {
+      obsLayer.clearLayers();
+      const list = document.getElementById('obs-list');
+      list.textContent = '';
+      const obs = readJson(KEYS.incidents, []);
+      obs.forEach(o => {
+        L.marker([o.lat, o.lon]).bindPopup(createPopupNode(o.type, o.desc || 'Reported obstacle')).addTo(obsLayer);
+        const li = document.createElement('li');
+        li.className = 'mr-list-item';
+        const left = document.createElement('div');
+        const st = document.createElement('strong');
+        st.textContent = o.type.replace('_', ' ');
+        const sub = document.createElement('div');
+        sub.className = 'mr-note';
+        sub.textContent = o.desc || `${o.lat.toFixed(4)}, ${o.lon.toFixed(4)}`;
+        left.appendChild(st);
+        left.appendChild(sub);
+        const badge = document.createElement('span');
+        badge.className = 'mr-badge warn';
+        badge.textContent = o.at;
+        li.appendChild(left);
+        li.appendChild(badge);
+        list.appendChild(li);
+      });
+    }
+
+    function renderFuel() {
+      const entries = readJson(KEYS.fuel, []);
+      const list = document.getElementById('fuel-list');
+      list.textContent = '';
+      let liters = 0, cost = 0;
+      entries.forEach(e => {
+        liters += Number(e.liters) || 0;
+        cost += Number(e.cost) || 0;
+        const li = document.createElement('li');
+        li.className = 'mr-list-item';
+        const left = document.createElement('div');
+        const st = document.createElement('strong');
+        st.textContent = `${e.liters} L · ₹${e.cost}`;
+        const sub = document.createElement('div');
+        sub.className = 'mr-note';
+        sub.textContent = `Odometer ${e.odo} km · ${e.at}`;
+        left.appendChild(st);
+        left.appendChild(sub);
+        li.appendChild(left);
+        list.appendChild(li);
+      });
+      document.getElementById('fuel-total-l').textContent = liters.toFixed(1) + ' L';
+      document.getElementById('fuel-total-c').textContent = '₹' + Math.round(cost);
+    }
+
+    function renderService() {
+      const entries = readJson(KEYS.service, []);
+      const list = document.getElementById('service-list');
+      list.textContent = '';
+      entries.forEach(e => {
+        const li = document.createElement('li');
+        li.className = 'mr-list-item';
+        const left = document.createElement('div');
+        const st = document.createElement('strong');
+        st.textContent = `${e.type} · ₹${e.cost}`;
+        const sub = document.createElement('div');
+        sub.className = 'mr-note';
+        sub.textContent = `${e.notes || 'Service logged'} · ${e.odo} km · ${e.at}`;
+        left.appendChild(st);
+        left.appendChild(sub);
+        li.appendChild(left);
+        list.appendChild(li);
+      });
+    }
+
+    function renderChat() {
+      const msgs = readJson(KEYS.chat, []);
+      const thread = document.getElementById('chat-thread');
+      thread.textContent = '';
+      msgs.forEach(m => {
+        const box = document.createElement('div');
+        box.className = 'mr-chat-msg' + (m.from === 'captain' ? ' me' : '');
+        const txt = document.createElement('div');
+        txt.textContent = m.text;
+        const meta = document.createElement('div');
+        meta.className = 'mr-chat-meta';
+        meta.textContent = `${m.sender} · ${m.at}`;
+        box.appendChild(txt);
+        box.appendChild(meta);
+        thread.appendChild(box);
+      });
+      thread.scrollTop = thread.scrollHeight;
+    }
+
+    function renderAlerts() {
+      const alerts = readJson(KEYS.alerts, []);
+      const list = document.getElementById('alerts-list');
+      list.textContent = '';
+      alerts.forEach(a => {
+        const li = document.createElement('li');
+        li.className = 'mr-list-item';
+        const left = document.createElement('div');
+        const st = document.createElement('strong');
+        st.textContent = a.title;
+        const sub = document.createElement('div');
+        sub.className = 'mr-note';
+        sub.textContent = a.detail;
+        left.appendChild(st);
+        left.appendChild(sub);
+        const badge = document.createElement('span');
+        badge.className = 'mr-badge';
+        badge.textContent = a.at;
+        li.appendChild(left);
+        li.appendChild(badge);
+        list.appendChild(li);
+      });
+    }
+
+    function renderHistory() {
+      const hist = readJson(KEYS.history, []);
+      const list = document.getElementById('history-list');
+      list.textContent = '';
+      let km = 0;
+      hist.forEach(h => {
+        km += Number(h.distanceKm) || 0;
+        const li = document.createElement('li');
+        li.className = 'mr-list-item';
+        const left = document.createElement('div');
+        const st = document.createElement('strong');
+        st.textContent = h.hospital;
+        const sub = document.createElement('div');
+        sub.className = 'mr-note';
+        sub.textContent = `${h.distanceKm} km · ${h.completedAt}`;
+        left.appendChild(st);
+        left.appendChild(sub);
+        list.appendChild(li);
+      });
+      document.getElementById('hist-count').textContent = String(hist.length);
+      document.getElementById('hist-km').textContent = km.toFixed(1) + ' km';
+    }
+
+    function renderTripsPanel() {
+      const note = document.getElementById('trip-live-note');
+      const details = document.getElementById('trip-live-details');
+      const session = getValidSession();
+      if (!activeTrip) {
+        note.classList.remove('hidden');
+        details.classList.add('hidden');
+        return;
+      }
+      note.classList.add('hidden');
+      details.classList.remove('hidden');
+      document.getElementById('trip-dest').textContent = activeTrip.hospital.name;
+      document.getElementById('trip-captain').textContent = session?.name || 'Captain';
+      document.getElementById('trip-vehicle').textContent = session?.plate || 'Unassigned';
+      document.getElementById('trip-started').textContent = activeTrip.startedAt;
+    }
+
+    function renderCaptainProfile() {
+      const session = getValidSession();
+      const badge = document.getElementById('btn-captain-badge');
+      const prof = document.getElementById('profile-summary');
+      const veh = document.getElementById('vehicle-summary');
+      const logoutBtn = document.getElementById('btn-logout-captain');
+      if (session) {
+        badge.textContent = `Captain: ${session.name}`;
+        prof.textContent = `${session.name} (ID: ${session.captainId})`;
+        veh.textContent = `${session.plate} · ${session.vehicleType}`;
+        logoutBtn.classList.remove('hidden');
+      } else {
+        badge.textContent = 'Captain Cockpit (Sign In)';
+        prof.textContent = 'Not signed in. Register or login to bind your vehicle.';
+        veh.textContent = 'No vehicle registered.';
+        logoutBtn.classList.add('hidden');
+      }
+      renderTripsPanel();
+    }
+
+    // Auth Modal (Salted SHA-256)
+    const authDialog = document.getElementById('captain-auth-modal');
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('tab-login').classList.toggle('is-active', mode === 'login');
+      document.getElementById('tab-register').classList.toggle('is-active', mode === 'register');
+      document.getElementById('field-cap-name').classList.toggle('hidden', mode !== 'register');
+      document.getElementById('field-cap-vehicle').classList.toggle('hidden', mode !== 'register');
+      document.getElementById('btn-auth-submit').textContent = mode === 'register' ? 'Register Captain' : 'Login as Captain';
+      document.getElementById('auth-error').classList.add('hidden');
+    }
+    document.getElementById('tab-login').addEventListener('click', () => setAuthMode('login'));
+    document.getElementById('tab-register').addEventListener('click', () => setAuthMode('register'));
+    document.getElementById('btn-open-auth').addEventListener('click', () => authDialog.showModal());
+    document.getElementById('btn-captain-badge').addEventListener('click', () => authDialog.showModal());
+    document.getElementById('btn-close-auth').addEventListener('click', () => authDialog.close());
+
+    document.getElementById('captain-auth-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('auth-error');
+      errEl.classList.add('hidden');
+      const capId = document.getElementById('cap-id').value.trim();
+      const pass = document.getElementById('cap-pass').value;
+
+      if (authMode === 'register') {
+        const name = document.getElementById('cap-name').value.trim() || 'Captain';
+        const plate = document.getElementById('cap-plate').value.trim() || 'GJ-06-AMB-108';
+        const vehicleType = document.getElementById('cap-vtype').value;
+        const salt = randomSaltHex();
+        const hash = await hashPassword(pass, salt);
+        const account = { captainId: capId, name, plate, vehicleType, salt, hash };
+        writeJson(KEYS.account, account);
+        writeJson(KEYS.session, {
+          captainId: capId,
+          name,
+          plate,
+          vehicleType,
+          expiresAt: Date.now() + SESSION_TTL_MS
+        });
+        renderCaptainProfile();
+        authDialog.close();
+        showToast(`Captain ${name} registered & signed in.`);
+        return;
+      }
+
+      const account = readJson(KEYS.account, null);
+      if (!account || account.captainId !== capId) {
+        errEl.textContent = 'Captain ID not found. Switch to Register Captain.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      const attemptHash = await hashPassword(pass, account.salt);
+      if (attemptHash !== account.hash) {
+        errEl.textContent = 'Incorrect password.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      writeJson(KEYS.session, {
+        captainId: account.captainId,
+        name: account.name,
+        plate: account.plate,
+        vehicleType: account.vehicleType,
+        expiresAt: Date.now() + SESSION_TTL_MS
+      });
+      renderCaptainProfile();
+      authDialog.close();
+      showToast(`Welcome back, Captain ${account.name}.`);
+    });
+
+    document.getElementById('btn-logout-captain').addEventListener('click', () => {
+      localStorage.removeItem(KEYS.session);
+      renderCaptainProfile();
+      showToast('Captain signed out.');
+    });
+
+    // Event Bindings
+    document.getElementById('btn-gps-toggle').addEventListener('click', () => {
+      if (gpsWatchId === null) startGps(); else stopGps();
+    });
+
+    document.getElementById('btn-find-routes').addEventListener('click', () => {
+      const hosp = HOSPITALS.find(h => h.id === hospSelect.value) || HOSPITALS[0];
+      computeRoutes(hosp);
+    });
+
+    function routeNearest() {
+      const o = parseOrigin();
+      let best = HOSPITALS[0], bestD = Infinity;
+      HOSPITALS.forEach(h => {
+        const d = distM(o.lat, o.lon, h.lat, h.lon);
+        if (d < bestD) { bestD = d; best = h; }
+      });
+      hospSelect.value = best.id;
+      computeRoutes(best);
+    }
+    document.getElementById('btn-nearest-hosp').addEventListener('click', routeNearest);
+    document.getElementById('btn-one-tap-nearest').addEventListener('click', routeNearest);
+
+    document.getElementById('btn-take-faster').addEventListener('click', () => {
+      if (fasterCandidate) selectRoute(fasterCandidate.id);
+    });
+    document.getElementById('btn-keep-route').addEventListener('click', () => {
+      document.getElementById('faster-banner').classList.add('hidden');
+    });
+    document.getElementById('btn-reroute-now').addEventListener('click', () => {
+      if (activeTrip) computeRoutes(activeTrip.hospital, true);
+    });
+    document.getElementById('btn-end-trip').addEventListener('click', endTrip);
+    document.getElementById('btn-hud-end').addEventListener('click', endTrip);
+    document.getElementById('btn-hud-obstacle').addEventListener('click', () => openNav('incidents'));
+
+    document.querySelectorAll('[data-obs]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const loc = currentFix || map.getCenter();
+        const lat = loc.lat;
+        const lon = loc.lon ?? loc.lng;
+        const desc = document.getElementById('obs-desc').value.trim();
+        const obs = readJson(KEYS.incidents, []);
+        obs.unshift({ id: Date.now(), type: btn.dataset.obs, desc, lat, lon, at: new Date().toLocaleTimeString() });
+        writeJson(KEYS.incidents, obs.slice(0, 30));
+        document.getElementById('obs-desc').value = '';
+        renderObstacles();
+        addAlert('Obstacle Reported', `${btn.dataset.obs.replace('_', ' ')} at ${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+        if (activeTrip) computeRoutes(activeTrip.hospital, true);
+      });
+    });
+
+    document.getElementById('fuel-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const entries = readJson(KEYS.fuel, []);
+      entries.unshift({
+        liters: document.getElementById('fuel-liters').value,
+        cost: document.getElementById('fuel-cost').value,
+        odo: document.getElementById('fuel-odo').value,
+        at: new Date().toLocaleString()
+      });
+      writeJson(KEYS.fuel, entries.slice(0, 100));
+      e.target.reset();
+      renderFuel();
+      showToast('Fuel record saved.');
+    });
+
+    document.getElementById('service-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const entries = readJson(KEYS.service, []);
+      entries.unshift({
+        type: document.getElementById('service-type').value,
+        cost: document.getElementById('service-cost').value,
+        odo: document.getElementById('service-odo').value,
+        notes: document.getElementById('service-notes').value.trim(),
+        at: new Date().toLocaleString()
+      });
+      writeJson(KEYS.service, entries.slice(0, 100));
+      e.target.reset();
+      renderService();
+      showToast('Service record saved.');
+    });
+
+    document.getElementById('chat-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const session = getValidSession();
+      const msgs = readJson(KEYS.chat, []);
+      msgs.push({ from: 'captain', sender: session?.name || 'Captain', text, at: new Date().toLocaleTimeString() });
+      writeJson(KEYS.chat, msgs.slice(-100));
+      input.value = '';
+      renderChat();
+    });
+
+    // Electron IPC: Server URL, Sync All to Superadmin, Open External
+    if (window.medirouteDesktop) {
+      window.medirouteDesktop.getConfig().then(cfg => {
+        if (cfg?.serverUrl) {
+          serverUrl = cfg.serverUrl;
+          document.getElementById('deploy-url').value = cfg.serverUrl;
+        }
+      });
+
+      document.getElementById('btn-save-url').addEventListener('click', async () => {
+        const msgEl = document.getElementById('sa-msg');
+        try {
+          const saved = await window.medirouteDesktop.saveServerUrl(document.getElementById('deploy-url').value);
+          serverUrl = saved.serverUrl || '';
+          msgEl.style.color = 'var(--green)';
+          msgEl.textContent = serverUrl ? `Saved: ${serverUrl}` : 'Cleared deployment URL (offline mode).';
+        } catch (err) {
+          msgEl.style.color = 'var(--red)';
+          msgEl.textContent = err.message || 'Invalid URL.';
+        }
+      });
+
+      document.getElementById('btn-open-sa').addEventListener('click', async () => {
+        const msgEl = document.getElementById('sa-msg');
+        const url = document.getElementById('deploy-url').value.trim();
+        if (!url) {
+          msgEl.style.color = 'var(--red)';
+          msgEl.textContent = 'Enter a deployment URL first.';
+          return;
+        }
+        try {
+          await window.medirouteDesktop.openExternal(url);
+        } catch (err) {
+          msgEl.style.color = 'var(--red)';
+          msgEl.textContent = err.message || 'Blocked URL.';
+        }
+      });
+
+      document.getElementById('btn-sync-all').addEventListener('click', async () => {
+        const msgEl = document.getElementById('sa-msg');
+        const target = serverUrl || document.getElementById('deploy-url').value.trim().replace(/\/+$/, '');
+        if (!target) {
+          msgEl.style.color = 'var(--red)';
+          msgEl.textContent = 'Configure and save a Deployment URL before syncing.';
+          return;
+        }
+        const payload = {
+          captain: getValidSession(),
+          fuel: readJson(KEYS.fuel, []),
+          service: readJson(KEYS.service, []),
+          incidents: readJson(KEYS.incidents, []),
+          history: readJson(KEYS.history, []),
+          chat: readJson(KEYS.chat, [])
+        };
+        try {
+          const res = await fetch(target + '/v1/captain/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          msgEl.style.color = 'var(--green)';
+          msgEl.textContent = `Synced all Captain records to ${target} at ${new Date().toLocaleTimeString()}.`;
+        } catch (err) {
+          msgEl.style.color = 'var(--amber)';
+          msgEl.textContent = `Sync queued locally (${err.message || 'server unreachable'}).`;
+        }
+      });
+    }
+
+    window.addEventListener('online', () => {
+      document.getElementById('net-dot').className = 'mr-dot ok';
+      document.getElementById('net-state').textContent = 'Online';
+    });
+    window.addEventListener('offline', () => {
+      document.getElementById('net-dot').className = 'mr-dot warn';
+      document.getElementById('net-state').textContent = 'Offline';
+    });
+
+    // Theme Controls & 60s Auto-Switch
+    document.getElementById('btn-theme-toggle').addEventListener('click', () => {
+      const order = ['auto', 'light', 'dark'];
+      const next = order[(order.indexOf(getThemePref()) + 1) % order.length];
+      setThemePref(next);
+      showToast(`Theme set to ${next === 'auto' ? 'Auto (7 PM – 6 AM Dark)' : next.charAt(0).toUpperCase() + next.slice(1)}`);
+    });
+    document.getElementById('profile-theme-select').addEventListener('change', (e) => {
+      setThemePref(e.target.value);
+    });
+    setInterval(() => {
+      if (getThemePref() === 'auto') applyTheme('auto');
+    }, 60 * 1000);
+
+    // Initial Render & GPS Permission First
+    applyTheme(getThemePref());
+    renderCaptainProfile();
+    renderObstacles();
+    renderFuel();
+    renderService();
+    renderChat();
+    renderAlerts();
+    renderHistory();
+    startGps();
+
+    if (!getValidSession()) {
+      authDialog.showModal();
+    }
+  </script>
+</body>
+</html>
