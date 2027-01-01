@@ -28,7 +28,7 @@ const schema = z.object({
   HOSPITALS_PATH: z
     .string()
     .min(1)
-    .default(fileURLToPath(new URL('../../../routing-data/valhalla/hospitals.geojsonseq', import.meta.url))),
+    .default(fileURLToPath(new URL('../../data/hospitals.geojsonseq', import.meta.url))),
   // Optional TomTom API key for pan-India real-time traffic flow & incidents.
   TOMTOM_API_KEY: z.string().min(1).optional(),
   // Auth / JWT settings (with dev/test defaults; set JWT_SECRET in production)

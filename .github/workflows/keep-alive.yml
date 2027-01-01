@@ -1,0 +1,15 @@
+name: Keep Render Awake
+
+on:
+  schedule:
+    # Ping every 10 minutes so Render free instance never sleeps (sleeps at 15 min idle)
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.RENDER_HEALTH_URL != '' }}
+    steps:
+      - name: Ping MediRoute Render Health Endpoint
+        run: curl -fsSL "${{ vars.RENDER_HEALTH_URL }}"
